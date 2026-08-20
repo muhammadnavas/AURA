@@ -25,7 +25,4 @@ services:
       - key: NODE_ENV
         value: production
       - key: PRNU_SERVICE_URL
-        fromService:
-          name: aura-prnu
-          type: web
-          property: hostport
+        value: https://aura-prnu.onrender.com
