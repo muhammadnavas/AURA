@@ -31,6 +31,12 @@ def decode_image(data: str, size: int = CROP_SIZE) -> np.ndarray:
         data = data.split(",", 1)[1]
     raw = base64.b64decode(data)
     pil_img = Image.open(io.BytesIO(raw)).convert("L")
+    # Upscale small images so the center crop never fails below the crop size.
+    if pil_img.width < size or pil_img.height < size:
+        scale = size / min(pil_img.width, pil_img.height)
+        new_w = max(int(pil_img.width * scale), size)
+        new_h = max(int(pil_img.height * scale), size)
+        pil_img = pil_img.resize((new_w, new_h), Image.LANCZOS)
     arr = np.asarray(pil_img, dtype=np.float64) / 255.0
     return _center_crop(arr, size)
 

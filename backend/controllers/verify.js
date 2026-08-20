@@ -2,7 +2,7 @@ const { v4: uuidv4 } = require('uuid');
 const mongoose = require('mongoose');
 const VerificationResult = require('../models/VerificationResult');
 const Proof = require('../models/Proof');
-const { generateHash, compareHashes } = require('../utils/crypto');
+const { generateHash, compareHashes, calculateDetailedStats, calculateLightStats } = require('../utils/crypto');
 const config = require('../config/config');
 const logger = require('../utils/logger');
 const { analyzeImageMetadata, toBuffer } = require('../utils/metadataAnalyzer');
@@ -11,22 +11,6 @@ const { analyzeImageMetadata, toBuffer } = require('../utils/metadataAnalyzer');
  * Check if MongoDB is connected and ready for writes
  */
 const isDbConnected = () => mongoose.connection.readyState === 1;
-
-/**
- * Calculate Hamming distance between two hex strings.
- * Returns a deterministic confidence score (0–100) based on
- * how similar the hash characters are — NO Math.random().
- */
-const hammingConfidence = (hashA, hashB) => {
-  if (!hashA || !hashB) return 0;
-  // Pad or truncate to same length
-  const len = Math.min(hashA.length, hashB.length);
-  let matches = 0;
-  for (let i = 0; i < len; i++) {
-    if (hashA[i] === hashB[i]) matches++;
-  }
-  return parseFloat(((matches / len) * 100).toFixed(1));
-};
 
 /**
  * Verify media authenticity

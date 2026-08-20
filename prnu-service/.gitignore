@@ -1,0 +1,4 @@
+__pycache__/
+*.npy
+prnu_data/
+.env

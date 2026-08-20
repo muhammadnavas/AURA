@@ -431,9 +431,6 @@ export const prnuHealth = async () => {
     const response = await apiClient.get('/prnu/health');
     return response.data;
   } catch (error) {
-    if (isNetworkError(error)) {
-      return { success: false, available: false, error: error.message };
-    }
     return { success: false, available: false, error: error.message };
   }
 };

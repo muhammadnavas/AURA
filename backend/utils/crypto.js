@@ -253,7 +253,6 @@ const analyzeSensorIntegrity = (sensorData) => {
 
   // 1. Screen Defense - Magnetometer (Detects display EM signatures)
   let magnetometerSuspicious = false;
-  let magDetails = '';
   if (sensorData.magnetometer && sensorData.magnetometer.length >= samples) {
     analysis.screenDefense.magnetometerEvaluated = true;
     const stats = calculateDetailedStats(sensorData.magnetometer);
@@ -265,9 +264,6 @@ const analyzeSensorIntegrity = (sensorData) => {
     
     if (isOutofBounds || isNoisyField) {
       magnetometerSuspicious = true;
-      magDetails = isOutofBounds 
-        ? `Magnetic Anomaly (${stats.avg.toFixed(1)}µT)` 
-        : `Magnetic Interference (${stats.spread.toFixed(1)}µT jitter)`;
       console.log(`[!] MAGNETOMETER WARNING: Avg ${stats.avg.toFixed(2)}µT, Spread ${stats.spread.toFixed(2)}µT.`);
     } else {
       console.log(`[✓] MAGNETOMETER PASS: Avg ${stats.avg.toFixed(2)}µT, Spread ${stats.spread.toFixed(2)}µT.`);
@@ -316,6 +312,7 @@ const analyzeSensorIntegrity = (sensorData) => {
     const stats = calculateDetailedStats(sensorData.magnetometer || []);
     if (stats.avg > 800 || stats.spread > 120) {
       analysis.screenDefense.magnetometerPassed = false;
+      analysis.screenDefense.lightFlickerPassed = analysis.screenDefense.lightEvaluated;
       analysis.screenDefense.result = 'failed';
       analysis.screenDefense.details = `Severe electromagnetic interference (${stats.avg.toFixed(1)}µT)`;
     } else {

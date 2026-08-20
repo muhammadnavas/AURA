@@ -420,7 +420,7 @@ const analyzeImageMetadata = async (imageBuffer, providedExif = {}) => {
       elaAiProb = elaResult.aiProbability * 100;
     }
   } catch (err) {
-    elaResult = { error: err.message, aiProbability: 0.5 };
+    elaResult = { error: err.message, aiProbability: 50 };
   }
 
   // ── Physical EXIF Presence Score (0 - 100%) ──

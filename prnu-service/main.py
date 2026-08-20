@@ -127,7 +127,10 @@ def match_endpoint(req: MatchRequest):
 
 @app.get("/health")
 def health():
+    enrolled = 0
+    if DATA_DIR.exists():
+        enrolled = len(list(DATA_DIR.glob("*.npy")))
     return {
         "status": "ok",
-        "fingerprints_enrolled": len(_cache),
+        "fingerprints_enrolled": enrolled,
     }

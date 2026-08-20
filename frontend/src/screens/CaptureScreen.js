@@ -14,6 +14,7 @@ import { applyAuraWatermark } from '../utils/watermark';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
+import * as Location from 'expo-location';
 
 // ── Helpers & Styles (Moved up to prevent ReferenceErrors) ──
 
@@ -443,7 +444,13 @@ export const CaptureScreen = ({ navigation, theme }) => {
         if (!rawBase64) return { available: false, error: 'no raw image bytes' };
 
         // Buffer raw captures for enrollment (PRNU needs >= 3 images).
-        prnuBufferRef.current.push(rawBase64);
+        // Stop buffering once enrolled and cap the buffer to avoid unbounded growth.
+        if (!prnuEnrolledRef.current) {
+          prnuBufferRef.current.push(rawBase64);
+          if (prnuBufferRef.current.length > 12) {
+            prnuBufferRef.current = prnuBufferRef.current.slice(-12);
+          }
+        }
         const buffered = [...prnuBufferRef.current];
         setPrnuEnrollCount(buffered.length);
 
