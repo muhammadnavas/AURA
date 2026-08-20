@@ -275,6 +275,8 @@ export const ResultScreen = ({ route, navigation, theme }) => {
     photoData = null,
     metadata = {},
     mlAnalysis = null,
+    prnuResult = null,
+    prnuEnrolled = false,
   } = params;
 
     // Differentiate between "Capture Mode" (brand new baseline) and "Verification Mode"
@@ -520,6 +522,13 @@ export const ResultScreen = ({ route, navigation, theme }) => {
           theme={theme}
         />
 
+        {/* PRNU Camera Sensor Match */}
+        <PrnuResultCard
+          result={prnuResult}
+          enrolled={prnuEnrolled}
+          theme={theme}
+        />
+
         {/* Sensor Metrics */}
         {verification.sensorStats && (
           <>
@@ -593,5 +602,81 @@ export const ResultScreen = ({ route, navigation, theme }) => {
         />
       </View>
     </ScrollView>
+  );
+};
+
+// ── PRNU Camera Sensor Match Card ───────────────────────────────────────────
+
+const PrnuResultCard = ({ result, enrolled, theme }) => {
+  const { colors, spacing, typography } = theme;
+
+  const sameDevice = result?.same_device === true;
+  const mismatch = result?.same_device === false;
+  const hasScores = result?.ncc != null && result?.pce != null;
+
+  let icon = '🔬';
+  let title = 'PRNU Sensor Match';
+  let color = colors.textMuted;
+  let detail = 'No sensor fingerprint data for this capture';
+
+  if (!result) {
+    color = colors.textMuted;
+    detail = 'Raw image bytes unavailable for sensor analysis';
+  } else if (result.available === false) {
+    icon = '⚠️';
+    color = colors.warning || '#F59E0B';
+    title = 'PRNU Service Unavailable';
+    detail = 'Camera fingerprint service is offline';
+  } else if (result.enrolled === false) {
+    icon = '⏳';
+    color = colors.warning || '#F59E0B';
+    title = 'Fingerprint Not Enrolled';
+    detail = result.note || result.message || 'Capture 3+ photos to enroll this camera';
+  } else if (sameDevice) {
+    icon = '✅';
+    color = colors.authentic || '#22C55E';
+    title = 'Sensor Match Verified';
+    detail = 'Image matches this device\'s camera sensor';
+  } else if (mismatch) {
+    icon = '❌';
+    color = colors.error || '#EF4444';
+    title = 'Sensor Mismatch';
+    detail = 'Image does not match this device\'s camera sensor';
+  }
+
+  return (
+    <>
+      <SectionTitle title="PRNU SENSOR MATCH" theme={theme} />
+      <Card theme={theme}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: hasScores ? spacing.sm : 0 }}>
+          <Text style={{ fontSize: 22, marginRight: spacing.sm }}>{icon}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={{ ...typography.headline, color: colors.text, fontWeight: '700' }}>{title}</Text>
+            <Text style={{ ...typography.caption, color: colors.textSecondary, marginTop: 2 }}>{detail}</Text>
+          </View>
+          {enrolled && (
+            <View style={{ backgroundColor: (colors.authentic || '#22C55E') + '20', borderRadius: 10, paddingHorizontal: 7, paddingVertical: 2 }}>
+              <Text style={{ fontSize: 10, fontWeight: '700', color: colors.authentic || '#22C55E' }}>ENROLLED</Text>
+            </View>
+          )}
+        </View>
+        {hasScores && (
+          <View style={{ flexDirection: 'row', backgroundColor: colors.surface, borderRadius: 10, padding: spacing.sm, gap: spacing.xs }}>
+            <View style={{ flex: 1, alignItems: 'center' }}>
+              <Text style={{ ...typography.callout, fontWeight: '700', color }}>{typeof result.ncc === 'number' ? result.ncc.toFixed(4) : result.ncc}</Text>
+              <Text style={{ fontSize: 10, color: colors.textMuted, marginTop: 2 }}>NCC</Text>
+            </View>
+            <View style={{ flex: 1, alignItems: 'center' }}>
+              <Text style={{ ...typography.callout, fontWeight: '700', color }}>{typeof result.pce === 'number' ? result.pce.toFixed(1) : result.pce}</Text>
+              <Text style={{ fontSize: 10, color: colors.textMuted, marginTop: 2 }}>PCE</Text>
+            </View>
+            <View style={{ flex: 1, alignItems: 'center' }}>
+              <Text style={{ ...typography.callout, fontWeight: '700', color }}>{result.same_device ? 'YES' : 'NO'}</Text>
+              <Text style={{ fontSize: 10, color: colors.textMuted, marginTop: 2 }}>Same Camera</Text>
+            </View>
+          </View>
+        )}
+      </Card>
+    </>
   );
 };
