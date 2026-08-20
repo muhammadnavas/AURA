@@ -72,7 +72,8 @@ const verifyMedia = async (req, res) => {
         if (safeUploadedHash) {
           isExactMatch = (storedHash === safeUploadedHash);
         } else {
-          isExactMatch = true;
+          // Proof found but no image hash to verify — cannot confirm integrity
+          isExactMatch = false;
         }
       }
     }

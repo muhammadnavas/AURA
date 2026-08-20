@@ -21,6 +21,7 @@ if (!fs.existsSync(logsDir)) {
 // Import routes
 const mediaRoutes = require('./routes/media');
 const verificationRoutes = require('./routes/verification');
+const prnuRoutes = require('./routes/prnu');
 
 const app = express();
 
@@ -67,6 +68,7 @@ app.use('/api', globalLimiter);
 
 app.use('/api/media', mediaRoutes);
 app.use('/api/verification', verificationRoutes);
+app.use('/api/prnu', prnuRoutes);
 
 // Health check
 app.get('/health', (req, res) => {
@@ -92,6 +94,9 @@ app.get('/api', (req, res) => {
       analyzeMetadata: 'POST /api/media/analyze-metadata',
       storeResult: 'POST /api/verification/store',
       getHistory: 'GET /api/verification/history',
+      prnuHealth: 'GET /api/prnu/health',
+      prnuEnroll: 'POST /api/prnu/enroll',
+      prnuMatch: 'POST /api/prnu/match',
     },
   });
 });

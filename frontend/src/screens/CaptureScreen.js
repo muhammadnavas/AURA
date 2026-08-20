@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button } from '../components/Button';
 import { CameraComponent } from '../components/CameraComponent';
@@ -6,7 +6,7 @@ import { Card, SectionTitle } from '../components/Card';
 import { Header } from '../components/Header';
 import { LoadingSpinner } from '../components/Indicators';
 import { PulseDot, SensorGraph } from '../components/SensorGraph';
-import { generateAuthenticityProof, analyzeImageMetadata } from '../services/api';
+import { generateAuthenticityProof, analyzeImageMetadata, enrollPrnu, matchPrnu } from '../services/api';
 import * as FileService from '../services/fileService';
 import * as GoogleDrive from '../services/googleDriveService';
 import SensorManager, { SensorManager as SensorManagerClass } from '../services/sensorManager';
@@ -332,6 +332,13 @@ export const CaptureScreen = ({ navigation, theme }) => {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
 
+  // PRNU camera-fingerprint state. Raw captures are buffered until we have
+  // >= 3 to enroll the device's sensor fingerprint, then matched on every shot.
+  const prnuBufferRef = useRef([]);
+  const prnuEnrolledRef = useRef(false);
+  const [prnuEnrolled, setPrnuEnrolled] = useState(false);
+  const [prnuEnrollCount, setPrnuEnrollCount] = useState(0);
+
   useEffect(() => {
     const initializeSensors = async () => {
       try {
@@ -430,12 +437,39 @@ export const CaptureScreen = ({ navigation, theme }) => {
         fileName,
       };
 
-      // Run proof generation and ML metadata analysis concurrently with enriched EXIF
-      const [proofResponse, mlResponse] = await Promise.all([
+      // PRNU camera-fingerprint pipeline: buffer raw captures, auto-enroll
+      // once >= 3 are collected, then sensor-match every subsequent shot.
+      const runPrnuPipeline = async () => {
+        if (!rawBase64) return { available: false, error: 'no raw image bytes' };
+
+        // Buffer raw captures for enrollment (PRNU needs >= 3 images).
+        prnuBufferRef.current.push(rawBase64);
+        const buffered = [...prnuBufferRef.current];
+        setPrnuEnrollCount(buffered.length);
+
+        // Auto-enroll once we have enough images from this camera.
+        if (buffered.length >= 3 && !prnuEnrolledRef.current) {
+          const enr = await enrollPrnu(deviceId, buffered);
+          if (enr?.success) {
+            prnuEnrolledRef.current = true;
+            setPrnuEnrolled(true);
+          }
+        }
+
+        // Only meaningful once the fingerprint is enrolled.
+        if (!prnuEnrolledRef.current) {
+          return { available: true, enrolled: false, note: `collecting (${buffered.length}/3)` };
+        }
+        return matchPrnu(deviceId, rawBase64);
+      };
+
+      // Run proof generation, ML metadata analysis, and PRNU concurrently with enriched EXIF
+      const [proofResponse, mlResponse, prnuResult] = await Promise.all([
         generateAuthenticityProof(prep.base64 || rawBase64, sensorData, metadata),
         rawBase64
           ? analyzeImageMetadata(rawBase64, fileName, 'image/jpeg', enrichedExif)
           : Promise.resolve(null),
+        runPrnuPipeline(),
       ]);
       
       let finalPhotoUri = photo?.uri;
@@ -487,6 +521,8 @@ export const CaptureScreen = ({ navigation, theme }) => {
         fileHash: proofResponse?.proof?.hash || proofResponse?.proof?.imageHash || '',
         mlAnalysis: mlResponse?.analysis || null,
         galleryResult,
+        prnuResult,
+        prnuEnrolled: prnuEnrolledRef.current,
         isCaptureMode: true,
       });
     } catch (err) {
@@ -671,6 +707,26 @@ export const CaptureScreen = ({ navigation, theme }) => {
               styles.statusIndicator, 
               { backgroundColor: (isCaptureActive || (capturedPhoto && !isCaptureActive)) ? colors.authentic : colors.border }
             ]} />
+          </View>
+        </Card>
+
+        {/* PRNU Camera Sensor Fingerprint Status */}
+        <Card theme={theme} style={styles.shieldCard}>
+          <View style={styles.shieldRow}>
+            <View style={styles.shieldInfo}>
+              <Text style={styles.shieldIcon}>🔬</Text>
+              <View>
+                <Text style={styles.shieldTitle}>
+                  {prnuEnrolled ? 'Camera Sensor Fingerprint Enrolled' : 'Camera Sensor Fingerprint Collecting'}
+                </Text>
+                <Text style={styles.shieldDesc}>
+                  {prnuEnrolled
+                    ? `PRNU enrolled from ${prnuEnrollCount} captures — new shots are sensor-matched`
+                    : `Capture ${Math.max(0, 3 - prnuEnrollCount)} more photo${3 - prnuEnrollCount === 1 ? '' : 's'} to enroll this camera`}
+                </Text>
+              </View>
+            </View>
+            <View style={[styles.statusIndicator, { backgroundColor: prnuEnrolled ? colors.authentic : colors.border }]} />
           </View>
         </Card>
 

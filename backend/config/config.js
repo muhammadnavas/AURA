@@ -17,6 +17,10 @@ module.exports = {
   rateLimitWindowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS, 10) || 15 * 60 * 1000, // 15 min
   rateLimitMax: parseInt(process.env.RATE_LIMIT_MAX, 10) || 100,
 
+  // PRNU camera-fingerprint service (Python FastAPI microservice)
+  prnuServiceUrl: process.env.PRNU_SERVICE_URL || 'http://localhost:8000',
+  prnuServiceTimeoutMs: parseInt(process.env.PRNU_SERVICE_TIMEOUT_MS, 10) || 45000,
+
   // Authenticity thresholds
   sensorConfidenceThreshold: 0.90,
   hashMatchThreshold: 0.95,

@@ -387,5 +387,56 @@ export const analyzeImageMetadata = async (base64Image, fileName, fileType, exif
   }
 };
 
-export default { generateAuthenticityProof, verifyMedia, storeVerificationResult, getVerificationHistory, analyzeImageMetadata };
+/**
+ * PRNU — enroll a camera sensor fingerprint (requires >= 3 images)
+ */
+export const enrollPrnu = async (deviceId, images) => {
+  try {
+    const response = await apiClient.post('/prnu/enroll', { deviceId, images });
+    return response.data;
+  } catch (error) {
+    if (isNetworkError(error)) {
+      console.warn('[AURA API] Backend unreachable during PRNU enrollment.');
+      return { success: false, available: false, error: error.message };
+    }
+    // 400/503/502 etc. — surface a graceful object, never throw
+    console.error('[AURA API] PRNU enrollment error:', error.response?.data?.message || error.message);
+    return { success: false, available: error.response?.data?.available ?? true, error: error.response?.data?.message || error.message };
+  }
+};
+
+/**
+ * PRNU — match an image against the enrolled fingerprint for a device
+ */
+export const matchPrnu = async (deviceId, image) => {
+  try {
+    const response = await apiClient.post('/prnu/match', { deviceId, image });
+    return response.data;
+  } catch (error) {
+    if (isNetworkError(error)) {
+      console.warn('[AURA API] Backend unreachable during PRNU match.');
+      return { success: false, available: false, error: error.message };
+    }
+    // 404 = not enrolled yet; 503 = service down — never throw
+    console.warn('[AURA API] PRNU match:', error.response?.data?.message || error.message);
+    return { success: false, available: error.response?.data?.available ?? true, error: error.response?.data?.message || error.message };
+  }
+};
+
+/**
+ * PRNU — check service availability
+ */
+export const prnuHealth = async () => {
+  try {
+    const response = await apiClient.get('/prnu/health');
+    return response.data;
+  } catch (error) {
+    if (isNetworkError(error)) {
+      return { success: false, available: false, error: error.message };
+    }
+    return { success: false, available: false, error: error.message };
+  }
+};
+
+export default { generateAuthenticityProof, verifyMedia, storeVerificationResult, getVerificationHistory, analyzeImageMetadata, enrollPrnu, matchPrnu, prnuHealth };
 

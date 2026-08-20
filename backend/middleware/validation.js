@@ -50,6 +50,23 @@ const validateAnalyzeMetadata = [
 ];
 
 /**
+ * Validate PRNU enrollment request
+ */
+const validatePrnuEnroll = [
+  body('deviceId').notEmpty().withMessage('Device ID is required'),
+  body('images').isArray({ min: 3 }).withMessage('At least 3 images are required for enrollment'),
+  body('images.*').isString().withMessage('Each image must be a base64 string'),
+];
+
+/**
+ * Validate PRNU match request
+ */
+const validatePrnuMatch = [
+  body('deviceId').notEmpty().withMessage('Device ID is required'),
+  body('image').notEmpty().withMessage('image is required').isString(),
+];
+
+/**
  * Handle validation errors
  */
 const handleValidationErrors = (req, res, next) => {
@@ -68,5 +85,7 @@ module.exports = {
   validateVerifyMedia,
   validateStoreResult,
   validateAnalyzeMetadata,
+  validatePrnuEnroll,
+  validatePrnuMatch,
   handleValidationErrors,
 };

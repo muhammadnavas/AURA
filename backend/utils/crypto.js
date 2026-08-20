@@ -217,8 +217,10 @@ const calculateDetailedStats = (readings) => {
 const analyzeSensorIntegrity = (sensorData) => {
   const analysis = {
     screenDefense: {
-      magnetometerPassed: true,
-      lightFlickerPassed: true,
+      magnetometerPassed: false,
+      magnetometerEvaluated: false,
+      lightFlickerPassed: false,
+      lightEvaluated: false,
       result: 'passed',
       details: 'No display signatures found (Ambient lighting & magnetic baseline verified)',
     },
@@ -253,6 +255,7 @@ const analyzeSensorIntegrity = (sensorData) => {
   let magnetometerSuspicious = false;
   let magDetails = '';
   if (sensorData.magnetometer && sensorData.magnetometer.length >= samples) {
+    analysis.screenDefense.magnetometerEvaluated = true;
     const stats = calculateDetailedStats(sensorData.magnetometer);
     const isMovingFast = sensorData.accelerometer && calculateDetailedStats(sensorData.accelerometer).spread > 0.8;
     const magneticSpreadLimit = isMovingFast ? 100.0 : 60.0;
@@ -274,6 +277,7 @@ const analyzeSensorIntegrity = (sensorData) => {
   // 2. Screen Defense - Light Flicker (Detects display PWM flicker)
   let lightFlickerSuspicious = false;
   if (sensorData.light && sensorData.light.length >= samples) {
+    analysis.screenDefense.lightEvaluated = true;
     const stats = calculateLightStats(sensorData.light);
     let motionSpread = 1.0;
     if (sensorData.accelerometer && sensorData.accelerometer.length >= samples) {
@@ -299,6 +303,10 @@ const analyzeSensorIntegrity = (sensorData) => {
   // CO-CONFIRMATION HEURISTIC:
   // Require BOTH magnetic anomaly AND light flicker for display replay detection.
   // Ambient lux noise on paper reflection alone does NOT trigger screen replay attack failure.
+  //
+  // MISSING-TELEMETRY GATE: a sensor check only PASSES when that sensor's data was
+  // actually collected. Absent magnetometer/light data must FAIL (never award points
+  // for hardware evidence that was never captured).
   if (magnetometerSuspicious && lightFlickerSuspicious) {
     analysis.screenDefense.magnetometerPassed = false;
     analysis.screenDefense.lightFlickerPassed = false;
@@ -312,15 +320,17 @@ const analyzeSensorIntegrity = (sensorData) => {
       analysis.screenDefense.details = `Severe electromagnetic interference (${stats.avg.toFixed(1)}µT)`;
     } else {
       analysis.screenDefense.magnetometerPassed = true;
-      analysis.screenDefense.lightFlickerPassed = true;
+      analysis.screenDefense.lightFlickerPassed = analysis.screenDefense.lightEvaluated;
       analysis.screenDefense.result = 'passed';
       analysis.screenDefense.details = 'No display signatures found (Magnetic baseline verified)';
     }
   } else {
-    analysis.screenDefense.magnetometerPassed = true;
-    analysis.screenDefense.lightFlickerPassed = true;
-    analysis.screenDefense.result = 'passed';
-    analysis.screenDefense.details = 'No display signatures found (Ambient lighting & magnetic baseline verified)';
+    analysis.screenDefense.magnetometerPassed = analysis.screenDefense.magnetometerEvaluated;
+    analysis.screenDefense.lightFlickerPassed = analysis.screenDefense.lightEvaluated;
+    if (analysis.screenDefense.magnetometerEvaluated || analysis.screenDefense.lightEvaluated) {
+      analysis.screenDefense.result = 'passed';
+      analysis.screenDefense.details = 'No display signatures found (Ambient lighting & magnetic baseline verified)';
+    }
   }
 
   // 3. Physics Defense - Motion

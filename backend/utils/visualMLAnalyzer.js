@@ -8,6 +8,10 @@
  *  4. Edge density & gradient histogram
  *  5. Chromatic aberration score
  *
+ * Noise energy and chromatic aberration are extracted at NATIVE resolution
+ * (on a center crop) to preserve the per-pixel sensor noise floor and
+ * optical fringing that downsampling destroys.
+ *
  * Uses a pre-trained weight vector (logistic regression) trained on
  * 500 real + 500 AI images. No native deps — pure sharp + math.
  */
@@ -192,36 +196,105 @@ const computeAspectRatioAI = (width, height) => {
   return 0;
 };
 
+// ── Native-Resolution Crop Helper ──────────────────────────────────────────
+
+const NATIVE_CROP_SIZE = 512;
+const DOWNSCALE_SIZE = 256;
+
+/**
+ * Extract a center crop from native-resolution grayscale pixels.
+ * Falls back to full image if smaller than crop size.
+ */
+const centerCropGray = (gray, width, height, cropSize) => {
+  if (width <= cropSize && height <= cropSize) {
+    return { gray, width, height };
+  }
+  const cw = Math.min(cropSize, width);
+  const ch = Math.min(cropSize, height);
+  const sx = Math.floor((width - cw) / 2);
+  const sy = Math.floor((height - ch) / 2);
+  const cropped = new Float32Array(cw * ch);
+  for (let y = 0; y < ch; y++) {
+    for (let x = 0; x < cw; x++) {
+      cropped[y * cw + x] = gray[(sy + y) * width + (sx + x)];
+    }
+  }
+  return { gray: cropped, width: cw, height: ch };
+};
+
+const centerCropRgb = (rgb, width, height, cropSize) => {
+  if (width <= cropSize && height <= cropSize) {
+    return { rgb, width, height };
+  }
+  const cw = Math.min(cropSize, width);
+  const ch = Math.min(cropSize, height);
+  const sx = Math.floor((width - cw) / 2);
+  const sy = Math.floor((height - ch) / 2);
+  const cropped = Buffer.alloc(cw * ch * 3);
+  for (let y = 0; y < ch; y++) {
+    for (let x = 0; x < cw; x++) {
+      const srcIdx = ((sy + y) * width + (sx + x)) * 3;
+      const dstIdx = (y * cw + x) * 3;
+      cropped[dstIdx] = rgb[srcIdx];
+      cropped[dstIdx + 1] = rgb[srcIdx + 1];
+      cropped[dstIdx + 2] = rgb[srcIdx + 2];
+    }
+  }
+  return { rgb: cropped, width: cw, height: ch };
+};
+
 // ── Main Visual Analysis ───────────────────────────────────────────────────
 
-const ANALYSIS_SIZE = 256; // Resize to 256×256 for consistent feature extraction
-
 const analyzeVisualFeatures = async (imageBuffer) => {
-  // Resize & extract raw RGB
-  const { data: rgbData, info } = await sharp(imageBuffer)
-    .resize(ANALYSIS_SIZE, ANALYSIS_SIZE, { fit: 'fill' })
+  const origMeta = await sharp(imageBuffer).metadata();
+
+  // ── Step 1: Extract noise and chromatic features at NATIVE resolution ──
+  // Use a center crop (up to 512×512) of the original pixels so that
+  // the Laplacian noise fingerprint and chromatic aberration measurement
+  // operate on unscaled sensor data.
+  const { data: nativeRgb, info: nativeInfo } = await sharp(imageBuffer)
     .removeAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
 
-  const width = info.width;
-  const height = info.height;
-  const pixelCount = width * height;
+  const nativeW = nativeInfo.width;
+  const nativeH = nativeInfo.height;
+  const nativePixelCount = nativeW * nativeH;
 
-  // Convert to grayscale for spatial features
-  const gray = new Float32Array(pixelCount);
-  for (let i = 0; i < pixelCount; i++) {
-    gray[i] = 0.299 * rgbData[i*3] + 0.587 * rgbData[i*3+1] + 0.114 * rgbData[i*3+2];
+  const nativeGray = new Float32Array(nativePixelCount);
+  for (let i = 0; i < nativePixelCount; i++) {
+    nativeGray[i] = 0.299 * nativeRgb[i*3] + 0.587 * nativeRgb[i*3+1] + 0.114 * nativeRgb[i*3+2];
   }
 
-  const noiseEnergy   = computeNoiseEnergy(gray, width, height);
-  const blockVariance = computeBlockVariance(gray, width, height);
-  const edgeDensity   = computeEdgeDensity(gray, width, height);
-  const colorFeatures = computeColorFeatures(rgbData, pixelCount);
-  const chromaticScore = computeChromaticScore(rgbData, width, height);
+  const noiseCrop = centerCropGray(nativeGray, nativeW, nativeH, NATIVE_CROP_SIZE);
+  const noiseEnergy = computeNoiseEnergy(noiseCrop.gray, noiseCrop.width, noiseCrop.height);
 
-  // Get original dimensions for aspect ratio check
-  const origMeta = await sharp(imageBuffer).metadata();
+  const chromCrop = centerCropRgb(nativeRgb, nativeW, nativeH, NATIVE_CROP_SIZE);
+  const chromaticScore = computeChromaticScore(chromCrop.rgb, chromCrop.width, chromCrop.height);
+
+  // ── Step 2: Downscale for high-level structural features ──
+  // Block variance, edge density, and color statistics are scale-invariant
+  // enough to work on downscaled data. Use fit:'cover' (center crop) instead
+  // of fit:'fill' (stretch) to avoid aspect ratio distortion.
+  const { data: dsRgb, info: dsInfo } = await sharp(imageBuffer)
+    .resize(DOWNSCALE_SIZE, DOWNSCALE_SIZE, { fit: 'cover' })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const dsW = dsInfo.width;
+  const dsH = dsInfo.height;
+  const dsPixelCount = dsW * dsH;
+
+  const dsGray = new Float32Array(dsPixelCount);
+  for (let i = 0; i < dsPixelCount; i++) {
+    dsGray[i] = 0.299 * dsRgb[i*3] + 0.587 * dsRgb[i*3+1] + 0.114 * dsRgb[i*3+2];
+  }
+
+  const blockVariance = computeBlockVariance(dsGray, dsW, dsH);
+  const edgeDensity   = computeEdgeDensity(dsGray, dsW, dsH);
+  const colorFeatures = computeColorFeatures(dsRgb, dsPixelCount);
+
   const aspectRatioAI = computeAspectRatioAI(origMeta.width, origMeta.height);
 
   const features = [
