@@ -18,6 +18,13 @@
 const config = require('../config/config');
 const logger = require('./logger');
 
+// Normalize the PRNU base URL: allow scheme-less values (e.g. Render's
+// internal `service-name:10000` hostport) by prepending http:// when needed.
+const PRNU_BASE_URL = (() => {
+  const raw = (config.prnuServiceUrl || 'http://localhost:8000').trim().replace(/\/+$/, '');
+  return /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
+})();
+
 const fetchWithTimeout = async (url, options = {}, timeoutMs) => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -34,7 +41,7 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs) => {
  * @returns {Promise<{ available: boolean, status: number|null, data: object|null, error?: string }>}
  */
 const requestPrnu = async (path, body) => {
-  const url = `${config.prnuServiceUrl}${path}`;
+  const url = `${PRNU_BASE_URL}${path}`;
   try {
     const response = await fetchWithTimeout(
       url,
@@ -73,7 +80,7 @@ const requestPrnu = async (path, body) => {
 const prnuHealth = async () => {
   try {
     const response = await fetchWithTimeout(
-      `${config.prnuServiceUrl}/health`,
+      `${PRNU_BASE_URL}/health`,
       { method: 'GET' },
       config.prnuServiceTimeoutMs
     );

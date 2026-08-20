@@ -1,0 +1,31 @@
+services:
+  # Python PRNU camera-fingerprint microservice (FastAPI + numpy/OpenCV)
+  - type: web
+    name: aura-prnu
+    runtime: python
+    plan: free
+    rootDir: prnu-service
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PRNU_DATA_DIR
+        value: /tmp/prnu_data
+
+  # Node.js AURA verification backend (with PRNU proxy routes)
+  - type: web
+    name: aura-backend
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PRNU_SERVICE_URL
+        fromService:
+          name: aura-prnu
+          type: web
+          property: hostport

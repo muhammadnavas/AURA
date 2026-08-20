@@ -38,7 +38,10 @@
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.READ_MEDIA_IMAGES",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO"
       ]
     },
     "web": {
@@ -68,11 +71,11 @@
         }
       ]
     ],
+    "owner": "varsshini04",
     "extra": {
       "eas": {
-        "projectId": "2f9ec608-ecf2-463a-967a-b0aa2e6b5748"
+        "projectId": "4c97a218-1774-4458-bf71-5c7cd496ab0d"
       }
-    },
-    "owner": "muhammadnavas"
+    }
   }
 }
