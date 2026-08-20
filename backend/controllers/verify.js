@@ -2,7 +2,7 @@ const { v4: uuidv4 } = require('uuid');
 const mongoose = require('mongoose');
 const VerificationResult = require('../models/VerificationResult');
 const Proof = require('../models/Proof');
-const { generateHash, compareHashes } = require('../utils/crypto');
+const { formatProofId, generateHash, compareHashes } = require('../utils/crypto');
 const config = require('../config/config');
 const logger = require('../utils/logger');
 const { analyzeImageMetadata, toBuffer } = require('../utils/metadataAnalyzer');
@@ -43,7 +43,7 @@ const verifyMedia = async (req, res) => {
       });
     }
 
-        const safeUploadedHash = uploadedMediaHash || fileHash || null;
+    const safeUploadedHash = uploadedMediaHash || fileHash || null;
     let isExactMatch = false;
     let proofFound = false;
     let existingProof = null;
@@ -53,7 +53,16 @@ const verifyMedia = async (req, res) => {
     if (isDbConnected()) {
       // Step 1: If proofId is explicitly provided, look up by proofId first
       if (proofId) {
-        existingProof = await Proof.findOne({ proofId: proofId.trim() });
+        const trimmedProofId = String(proofId).trim();
+        const formattedProofId = formatProofId(trimmedProofId);
+        const escapeRegex = (str) => str.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+        existingProof = await Proof.findOne({
+          $or: [
+            { proofId: trimmedProofId },
+            { proofId: formattedProofId },
+            { proofId: { $regex: new RegExp('^' + escapeRegex(trimmedProofId) + '$', 'i') } },
+          ],
+        });
       }
 
       // Step 2: If no proof found by proofId, try looking up by image hash
@@ -68,9 +77,13 @@ const verifyMedia = async (req, res) => {
         matchedProofId = existingProof.proofId;
         storedHash = existingProof.imageHash || existingProof.hash;
 
-        // Compare uploaded image hash with stored proof image hash
+        // Compare uploaded image hash with stored proof image hash or proof hash
         if (safeUploadedHash) {
-          isExactMatch = (storedHash === safeUploadedHash);
+          isExactMatch = (
+            storedHash === safeUploadedHash ||
+            existingProof.imageHash === safeUploadedHash ||
+            existingProof.hash === safeUploadedHash
+          );
         } else {
           isExactMatch = true;
         }

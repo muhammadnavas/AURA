@@ -371,6 +371,13 @@ export const ResultScreen = ({ route, navigation, theme }) => {
     }
   };
 
+  const isSecondCopy = Boolean(
+    verification.screenDefense?.isSecondCopy ||
+    verification.screenDefense?.result === 'failed' ||
+    (verification.screenDefense?.details && String(verification.screenDefense.details).toLowerCase().includes('second-copy')) ||
+    (verification.screenDefense?.details && String(verification.screenDefense.details).toLowerCase().includes('screen replay'))
+  );
+
   // Status Badge visual configurations
   const badgeConfig = {
     GREEN: {
@@ -386,9 +393,9 @@ export const ResultScreen = ({ route, navigation, theme }) => {
       color: '#F59E0B',
     },
     RED: {
-      icon: '✗',
-      title: 'Integrity Failure',
-      subtitle: 'Physics violation or high AI generation probability',
+      icon: isSecondCopy ? '📺' : '✗',
+      title: isSecondCopy ? 'Second-Copy Photo' : 'Integrity Failure',
+      subtitle: isSecondCopy ? 'Screen Attack Detected — Picture taken of a laptop/digital display' : 'Physics violation or high AI generation probability',
       color: colors.error || '#EF4444',
     },
   };

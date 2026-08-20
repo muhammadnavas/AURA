@@ -21,21 +21,28 @@ const validateGenerateProof = [
  * Validate verify media request
  */
 const validateVerifyMedia = [
-  // fileHash is optional — the frontend sends null when verifying an image
-  // that was not previously registered (gallery upload path).
+  // fileHash, uploadedMediaHash, and proofId are optional individually,
+  // but at least one must be provided.
   body('fileHash').optional({ nullable: true }),
-  body('metadata').isObject().withMessage('Metadata is required'),
-  body('metadata.fileName').notEmpty().withMessage('File name is required'),
-  body('uploadedMediaHash').notEmpty().withMessage('Uploaded media hash is required'),
+  body('uploadedMediaHash').optional({ nullable: true }),
+  body('proofId').optional({ nullable: true }),
+  body('metadata').optional({ nullable: true }).isObject(),
+  body().custom((value, { req }) => {
+    const { fileHash, uploadedMediaHash, proofId } = req.body || {};
+    if (!fileHash && !uploadedMediaHash && !proofId) {
+      throw new Error('At least one of uploadedMediaHash, fileHash, or proofId is required for verification');
+    }
+    return true;
+  }),
 ];
 
 /**
  * Validate store result request
  */
 const validateStoreResult = [
-  body('mediaHash').notEmpty().withMessage('Media hash is required'),
+  body('mediaHash').optional({ nullable: true }),
   body('verificationResult').isObject().withMessage('Verification result is required'),
-  body('metadata').optional().isObject().withMessage('Metadata must be an object'),
+  body('metadata').optional({ nullable: true }).isObject().withMessage('Metadata must be an object'),
 ];
 
 /**

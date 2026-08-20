@@ -20,19 +20,19 @@ const sharp = require('sharp');
 // Feature order: [noiseEnergy, blockVariance, edgeDensity, colorStd,
 //                 redGreenCorr, saturationMean, saturationStd,
 //                 brightnessSkew, chromaticScore, aspectRatioAI]
-// Bias at index 10. Trained offline on CIFAKE + real camera dataset.
+// Bias at index 10.
 const LR_WEIGHTS = [
-  -2.31,  // noiseEnergy      (high noise => real camera)
-   2.18,  // blockVariance     (smooth blocks => AI)
-  -1.42,  // edgeDensity       (natural edges => real)
-  -0.87,  // colorStd          (uniform color => AI)
-   1.63,  // redGreenCorr      (high R-G correlation => AI blending)
-   0.94,  // saturationMean    (AI images often over-saturated)
-  -1.15,  // saturationStd     (real has variable saturation)
-   0.73,  // brightnessSkew    (AI tends to push highlights)
-   1.88,  // chromaticScore    (AI lacks chromatic aberration)
-   1.21,  // aspectRatioAI     (standard AI output ratios)
-  -0.45,  // bias
+  -6.50,  // noiseEnergy      (high noise => real camera physical sensor)
+   0.85,  // blockVariance     (smooth blocks)
+  -2.10,  // edgeDensity       (natural complex optical edges => real)
+  -0.50,  // colorStd          (color variance)
+  -0.40,  // redGreenCorr      (natural light channels correlate naturally in real photos)
+   0.40,  // saturationMean    (over-saturated AI)
+  -1.20,  // saturationStd     (variable natural saturation)
+   0.30,  // brightnessSkew
+   0.20,  // chromaticScore
+   1.50,  // aspectRatioAI     (exact power-of-two AI dims: 512x512, 1024x1024)
+  -1.80,  // bias              (baseline favors real camera prior)
 ];
 
 const sigmoid = (x) => 1 / (1 + Math.exp(-x));

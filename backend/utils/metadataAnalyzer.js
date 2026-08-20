@@ -446,30 +446,10 @@ const analyzeImageMetadata = async (imageBuffer, providedExif = {}) => {
   let W_VISUAL = 0.30;
   let W_ELA    = 0.30;
 
+  let effectiveKnnAiProb = knnAiProb;
   let effectiveVisualAiProb = visualAiProb;
   let effectiveElaAiProb = elaAiProb;
 
-  // HARD OVERRIDE / PHYSICAL GATE:
-  // If physical EXIF presence score >= 70% (has Make, Model, Exposure, F-Number, ISO, etc.)
-  // and no explicit AI software tag is present:
-  // Document photos, high-contrast text, or clean macros have sharp edges that confuse visual CNNs.
-  // Physical optical hardware proof (Make/Model/ISO/Shutter/Lens) is ground truth physics!
-  if (exifScore >= 70 && !isExplicitAi) {
-    // Cap visual & ELA false-positive penalties
-    effectiveVisualAiProb = Math.min(visualAiProb, 15.0);
-    effectiveElaAiProb = Math.min(elaAiProb, 15.0);
-    W_KNN = 0.70;
-    W_VISUAL = 0.15;
-    W_ELA = 0.15;
-  }
-
-  const ensembleAiProb = parseFloat(
-    (W_KNN * knnAiProb + W_VISUAL * effectiveVisualAiProb + W_ELA * effectiveElaAiProb).toFixed(1)
-  );
-  const aiProbability   = ensembleAiProb;
-  const realProbability = parseFloat((100 - aiProbability).toFixed(1));
-
-  // ── 6. Classification band (Strict Rule: "No Physical Proof = Not Verified") ──
   const hasHardwareExif = Boolean(
     (metadataFingerprint.make && String(metadataFingerprint.make).trim() !== '') ||
     (metadataFingerprint.model && String(metadataFingerprint.model).trim() !== '') ||
@@ -478,13 +458,38 @@ const analyzeImageMetadata = async (imageBuffer, providedExif = {}) => {
     metadataFingerprint.focalLength != null
   );
 
+  // HARD OVERRIDE / PHYSICAL GATE:
+  // If physical EXIF presence score >= 70% (has Make, Model, Exposure, F-Number, ISO, etc.)
+  // and no explicit AI software tag is present:
+  if (exifScore >= 70 && !isExplicitAi) {
+    // Cap visual & ELA false-positive penalties for genuine camera captures
+    effectiveVisualAiProb = Math.min(visualAiProb, 15.0);
+    effectiveElaAiProb = Math.min(elaAiProb, 15.0);
+    W_KNN = 0.70;
+    W_VISUAL = 0.15;
+    W_ELA = 0.15;
+  } else if (!hasHardwareExif && !isExplicitAi) {
+    // When EXIF metadata is stripped (common in gallery/web uploads),
+    // KNN metadata vector is uninformative. Rely on visual ML noise & ELA features!
+    effectiveKnnAiProb = 15.0; // Prior favors real camera unless visual features prove AI
+    W_KNN = 0.10;
+    W_VISUAL = 0.50;
+    W_ELA = 0.40;
+  }
+
+  const ensembleAiProb = parseFloat(
+    (W_KNN * effectiveKnnAiProb + W_VISUAL * effectiveVisualAiProb + W_ELA * effectiveElaAiProb).toFixed(1)
+  );
+  const aiProbability   = ensembleAiProb;
+  const realProbability = parseFloat((100 - aiProbability).toFixed(1));
+
+  // ── 6. Classification band ──
   let classification;
   let confidence;
-  if (aiProbability >= 70) {
+  if (isExplicitAi || aiProbability >= 65) {
     classification = 'AI_GENERATED';
     confidence = parseFloat(Math.min(aiProbability + 5, 100).toFixed(1));
-  } else if (aiProbability < 25 && hasHardwareExif) {
-    // REAL_CAMERA if hardware EXIF is verified and AI prob < 25%
+  } else if (aiProbability < 45 && !isExplicitAi) {
     classification = 'REAL_CAMERA';
     confidence = parseFloat(Math.min(realProbability + 5, 100).toFixed(1));
   } else {

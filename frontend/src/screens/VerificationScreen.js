@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Button } from '../components/Button';
@@ -230,6 +230,7 @@ export const VerificationScreen = ({ navigation, theme }) => {
   const [qrScannedData, setQrScannedData] = useState('');
   const [error, setError] = useState(null);
   const [permission, requestPermission] = useCameraPermissions();
+  const isScanningRef = useRef(false);
 
   const handleUpload = async () => {
     try {
@@ -270,12 +271,13 @@ export const VerificationScreen = ({ navigation, theme }) => {
   };
 
   const handleBarcodeScanned = ({ data }) => {
-    if (!data || isVerifying) return;
+    if (!data || isVerifying || isScanningRef.current) return;
+    isScanningRef.current = true;
     const extracted = extractProofId(data);
     setQrScannedData(extracted);
     Alert.alert('QR Code Scanned', `Extracted Proof ID: ${extracted}`, [
       { text: 'Verify Now', onPress: () => handleUnifiedVerify({ proofId: extracted }) },
-      { text: 'Scan Again', style: 'cancel' }
+      { text: 'Scan Again', style: 'cancel', onPress: () => { isScanningRef.current = false; } }
     ]);
   };
 
@@ -318,7 +320,7 @@ export const VerificationScreen = ({ navigation, theme }) => {
       // Step 2: Run verification against AURA Backend
       setVerifyStep('Querying AURA Proof Ledger & verifying physics...');
       const metadataPayload = {
-        fileName: targetFile?.name || 'shared_media.jpg',
+        fileName: targetFile?.name || targetProofId || 'shared_media.jpg',
         fileType: targetFile?.type || 'image/jpeg',
         fileSize: targetFile?.fullSize || null,
         uploadedAt: new Date().toISOString(),
@@ -336,13 +338,14 @@ export const VerificationScreen = ({ navigation, theme }) => {
           : Promise.resolve({ success: false, analysis: null }),
       ]);
 
-            // Step 3: Store verification result in ledger
+      // Step 3: Store verification result in ledger
       setVerifyStep('Recording verification result...');
-      if (fileHash || result.verification?.proofId) {
+      const targetHashOrId = fileHash || result?.verification?.proofId || targetProofId;
+      if (targetHashOrId) {
         try {
           await storeVerificationResult(
-            fileHash || result.verification?.proofId,
-            result.verification || result,
+            targetHashOrId,
+            result?.verification || result,
             metadataPayload
           );
         } catch (storeErr) {
@@ -368,6 +371,7 @@ export const VerificationScreen = ({ navigation, theme }) => {
     } finally {
       setIsVerifying(false);
       setVerifyStep('');
+      isScanningRef.current = false;
     }
   };
 

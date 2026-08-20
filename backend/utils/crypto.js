@@ -249,22 +249,24 @@ const analyzeSensorIntegrity = (sensorData) => {
     return analysis;
   }
 
-  // 1. Screen Defense - Magnetometer (Detects display EM signatures)
+  // 1. Screen Defense - Magnetometer (Detects display EM signatures from laptops/monitors)
   let magnetometerSuspicious = false;
   let magDetails = '';
   if (sensorData.magnetometer && sensorData.magnetometer.length >= samples) {
     const stats = calculateDetailedStats(sensorData.magnetometer);
     const isMovingFast = sensorData.accelerometer && calculateDetailedStats(sensorData.accelerometer).spread > 0.8;
-    const magneticSpreadLimit = isMovingFast ? 100.0 : 60.0;
+    const magneticSpreadLimit = isMovingFast ? 15.0 : 6.5;
 
-    const isOutofBounds = stats.avg < 1 || stats.avg > 600;
-    const isNoisyField = stats.spread > magneticSpreadLimit; 
-    
+    // Normal Earth magnetic field magnitude is ~30–55 µT.
+    // Proximity to a laptop display/keyboard or monitor elevates magnitude (>65 µT) or jitter (>6.5 µT).
+    const isOutofBounds = stats.avg < 1 || stats.avg > 65.0 || stats.max > 85.0;
+    const isNoisyField = stats.spread > magneticSpreadLimit;
+
     if (isOutofBounds || isNoisyField) {
       magnetometerSuspicious = true;
       magDetails = isOutofBounds 
-        ? `Magnetic Anomaly (${stats.avg.toFixed(1)}µT)` 
-        : `Magnetic Interference (${stats.spread.toFixed(1)}µT jitter)`;
+        ? `Laptop/Display EM signature detected (${stats.avg.toFixed(1)}µT)` 
+        : `Electromagnetic interference (${stats.spread.toFixed(1)}µT jitter)`;
       console.log(`[!] MAGNETOMETER WARNING: Avg ${stats.avg.toFixed(2)}µT, Spread ${stats.spread.toFixed(2)}µT.`);
     } else {
       console.log(`[✓] MAGNETOMETER PASS: Avg ${stats.avg.toFixed(2)}µT, Spread ${stats.spread.toFixed(2)}µT.`);
@@ -281,11 +283,10 @@ const analyzeSensorIntegrity = (sensorData) => {
     }
     const isStill = motionSpread < 1.0;
     
-    // Ambient reflections off white paper or daylight can produce modest relative variance (0.2 - 0.7).
-    // Extreme display PWM flicker on static hold produces relative variance > 1.2 or severe fluctuation.
-    const isTooDarkForFlicker = stats.avg < 10;
+    // Display PWM backlight flicker on static hold produces lux relative variance > 0.30.
+    const isTooDarkForFlicker = stats.avg < 5;
     const isNaturalSunlight = stats.avg > 8000;
-    const isHighVariance = stats.relativeVariance > (isStill ? 1.0 : 2.5);
+    const isHighVariance = stats.relativeVariance > (isStill ? 0.30 : 0.60);
 
     if (isHighVariance && !isTooDarkForFlicker && !isNaturalSunlight) {
       lightFlickerSuspicious = true;
@@ -296,30 +297,21 @@ const analyzeSensorIntegrity = (sensorData) => {
     }
   }
 
-  // CO-CONFIRMATION HEURISTIC:
-  // Require BOTH magnetic anomaly AND light flicker for display replay detection.
-  // Ambient lux noise on paper reflection alone does NOT trigger screen replay attack failure.
-  if (magnetometerSuspicious && lightFlickerSuspicious) {
-    analysis.screenDefense.magnetometerPassed = false;
-    analysis.screenDefense.lightFlickerPassed = false;
+  // SCREEN ATTACK & SECOND-COPY PHOTO EVALUATION:
+  // If magnetometer detects laptop EMI or light sensor detects PWM flicker:
+  if (magnetometerSuspicious || lightFlickerSuspicious) {
+    analysis.screenDefense.magnetometerPassed = !magnetometerSuspicious;
+    analysis.screenDefense.lightFlickerPassed = !lightFlickerSuspicious;
     analysis.screenDefense.result = 'failed';
-    analysis.screenDefense.details = 'Screen replay attack detected (Co-occurring magnetic EMI & high-frequency PWM)';
-  } else if (magnetometerSuspicious) {
-    const stats = calculateDetailedStats(sensorData.magnetometer || []);
-    if (stats.avg > 800 || stats.spread > 120) {
-      analysis.screenDefense.magnetometerPassed = false;
-      analysis.screenDefense.result = 'failed';
-      analysis.screenDefense.details = `Severe electromagnetic interference (${stats.avg.toFixed(1)}µT)`;
-    } else {
-      analysis.screenDefense.magnetometerPassed = true;
-      analysis.screenDefense.lightFlickerPassed = true;
-      analysis.screenDefense.result = 'passed';
-      analysis.screenDefense.details = 'No display signatures found (Magnetic baseline verified)';
-    }
+    analysis.screenDefense.isSecondCopy = true;
+    analysis.screenDefense.details = magnetometerSuspicious && lightFlickerSuspicious
+      ? 'Second-copy photo detected (Co-occurring laptop display EMI & PWM backlight flicker)'
+      : (magnetometerSuspicious ? magDetails : 'Second-copy photo detected (High-frequency display PWM flicker)');
   } else {
     analysis.screenDefense.magnetometerPassed = true;
     analysis.screenDefense.lightFlickerPassed = true;
     analysis.screenDefense.result = 'passed';
+    analysis.screenDefense.isSecondCopy = false;
     analysis.screenDefense.details = 'No display signatures found (Ambient lighting & magnetic baseline verified)';
   }
 
