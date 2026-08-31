@@ -44,133 +44,7 @@ const generateAuthenticityProof = async (req, res) => {
     const sensorData = rawTelemetry;
     const { mediaData, metadata } = req.body || {};
 
-    // 1. Direct Inline Pixel-Buffer Inspection using Sharp
-    // ==========================================
-    // A.U.R.A. Screen Replay Defense & Lens Analysis
-    // ==========================================
-    let isDisplayScreenImage = false;
-    let replayReason = null;
-    let imageScreenStats = {};
-
-    // Safely extract media buffer from multiple potential payload paths
-    let targetBuffer = null;
-    if (req.file && req.file.buffer) {
-      targetBuffer = req.file.buffer;
-    } else if (req.file && req.file.path && fs.existsSync(req.file.path)) {
-      targetBuffer = fs.readFileSync(req.file.path);
-    } else if (req.body && req.body.image) {
-      const base64Data = req.body.image.replace(/^data:image\/\w+;base64,/, '');
-      targetBuffer = Buffer.from(base64Data, 'base64');
-    } else if (req.body && req.body.mediaData) {
-      const base64Data = req.body.mediaData.replace(/^data:image\/\w+;base64,/, '');
-      targetBuffer = Buffer.from(base64Data, 'base64');
-    }
-
-    console.log('[DEBUG TARGET BUFFER]', {
-      hasReqFile: Boolean(req.file),
-      reqFileFieldname: req.file ? req.file.fieldname : null,
-      hasBodyImage: Boolean(req.body && req.body.image),
-      hasBodyMediaData: Boolean(req.body && req.body.mediaData),
-      targetBufferLength: targetBuffer ? targetBuffer.length : 0
-    });
-
-    if (targetBuffer) {
-      try {
-        const { data, info } = await sharp(targetBuffer)
-          .resize(200, 200, { fit: 'fill' })
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-
-        let darkPixels = 0;
-        let brightPixels = 0;
-        let edgeEnergy = 0;
-        let chromaticDispersion = 0;
-        let totalBrightness = 0;
-        const totalPixels = info.width * info.height;
-
-        for (let i = 0; i < data.length; i += info.channels) {
-          const r = data[i];
-          const g = data[i + 1];
-          const b = data[i + 2];
-          const brightness = (r + g + b) / 3;
-          totalBrightness += brightness;
-
-          // Count pixels up to 110 as dark to catch auto-exposure lifted terminal backgrounds
-          if (brightness < 110) darkPixels++;
-          if (brightness > 130) brightPixels++;
-
-          if (i >= info.channels * 2) {
-            const pr = data[i - info.channels];
-            const pg = data[i - info.channels + 1];
-            const pb = data[i - info.channels + 2];
-            const prevBrightness = (pr + pg + pb) / 3;
-
-            const diffLuma = Math.abs(brightness - prevBrightness);
-            if (diffLuma > 10) edgeEnergy += diffLuma;
-
-            // Subpixel RGB splitting present exclusively in digital screen matrices
-            const diffR = Math.abs(r - pr);
-            const diffG = Math.abs(g - pg);
-            const diffB = Math.abs(b - pb);
-            chromaticDispersion += Math.abs(diffR - diffG) + Math.abs(diffG - diffB);
-          }
-        }
-
-        const avgFrameBrightness = totalBrightness / totalPixels;
-        const darkRatio = darkPixels / totalPixels;
-        const brightRatio = brightPixels / totalPixels;
-        const avgEdgeIntensity = edgeEnergy / (totalPixels || 1);
-        const avgChromaticDispersion = chromaticDispersion / (totalPixels || 1);
-
-        const dispersionRatio = avgChromaticDispersion / (avgEdgeIntensity || 1);
-        const extremeContrastRatio = darkRatio + brightRatio;
-
-        // 1. Digital Screen Fingerprints (Three distinct traps)
-        // Trap A: Absolute Screen (Desktops, Laptops, Browsers) -> High absolute dispersion
-        const isAbsoluteScreen = avgChromaticDispersion > 4.0;
-
-        // Trap B: High-DPI UI/Text (Phones displaying text) -> Structural dispersion dominates edge intensity
-        const isHighDpiTextScreen = avgChromaticDispersion > 2.2 && dispersionRatio > 1.1;
-
-        // Trap C: Flagship OLED Phones displaying natural images (Photos) -> Extreme high density, very low Moiré
-        // Modern OLEDs are so dense they only produce ~0.44 chromatic dispersion.
-        // We catch them by their midtones. Books have almost NO midtones (extremeContrastRatio > 0.90).
-        // If an image has high midtones (extremeContrastRatio < 0.75) AND structural dispersion > 0.80, it's an OLED screen.
-        const isPhoneScreenImage = avgChromaticDispersion > 1.8 && extremeContrastRatio < 0.75;
-
-        // Trap D: Terminal / Dark IDE Screens (auto-exposed)
-        const isDarkTerminal = darkRatio > 0.65 && dispersionRatio > 0.9 && avgChromaticDispersion > 1.2;
-
-        isDisplayScreenImage = Boolean(isAbsoluteScreen || isHighDpiTextScreen || isPhoneScreenImage || isDarkTerminal);
-
-        // Determine if it was dark or light mode for telemetry/logging
-        const isDarkModeScreen = isDisplayScreenImage && darkRatio > brightRatio;
-        const isLightModeScreen = isDisplayScreenImage && brightRatio >= darkRatio;
-
-        imageScreenStats = {
-          avgFrameBrightness: Number(avgFrameBrightness.toFixed(1)),
-          darkRatio: Number(darkRatio.toFixed(3)),
-          brightRatio: Number(brightRatio.toFixed(3)),
-          avgEdgeIntensity: Number(avgEdgeIntensity.toFixed(3)),
-          avgChromaticDispersion: Number(avgChromaticDispersion.toFixed(3)),
-          dispersionRatio: Number(dispersionRatio.toFixed(3)),
-          isDarkModeScreen,
-          isLightModeScreen,
-          isDisplayScreenImage
-        };
-
-        console.log('[SHARP SCREEN METRICS]', imageScreenStats);
-
-        if (isDisplayScreenImage) {
-          replayReason = isDarkModeScreen
-            ? 'Digital dark display / IDE / Terminal screen detected'
-            : 'Digital light display / browser screen detected';
-        }
-      } catch (err) {
-        console.error('[SCREEN ANALYSIS ERROR]', err);
-      }
-    }
-
+    // 1. Direct Inline Pixel-Buffer Inspection is now handled centrally by crypto.js
     const sensorValidation = validateSensorData(sensorData);
     const validSensors = Object.values(sensorValidation).filter(Boolean).length;
 
@@ -192,24 +66,51 @@ const generateAuthenticityProof = async (req, res) => {
       timestamp: sensorData.timestamp || null,
     };
 
-    // 2. Run sensor integrity analysis
-    const sensorResult = await analyzeSensorIntegrity(sensorData, metadata, mediaData);
+    // Safely extract media buffer from multiple potential payload paths
+    let targetBuffer = null;
+    if (req.file && req.file.buffer) {
+      targetBuffer = req.file.buffer;
+    } else if (req.file && req.file.path && fs.existsSync(req.file.path)) {
+      targetBuffer = fs.readFileSync(req.file.path);
+    } else if (req.body && req.body.image) {
+      const base64Data = req.body.image.replace(/^data:image\/\w+;base64,/, '');
+      targetBuffer = Buffer.from(base64Data, 'base64');
+    } else if (req.body && req.body.mediaData) {
+      const base64Data = req.body.mediaData.replace(/^data:image\/\w+;base64,/, '');
+      targetBuffer = Buffer.from(base64Data, 'base64');
+    }
+
+    // 2. Run sensor integrity analysis and ML Metadata concurrently
+    const [sensorResult, mlResult] = await Promise.all([
+      analyzeSensorIntegrity(sensorData, metadata, mediaData),
+      targetBuffer 
+        ? require("../utils/metadataAnalyzer").analyzeImageMetadata(targetBuffer, metadata?.exif || {})
+        : Promise.resolve(null)
+    ]);
 
     // Final decision logic
-    const isRecaptured = Boolean(isDisplayScreenImage);
-    const finalAuraFlag = isRecaptured ? 'RED' : 'GREEN';
-    const finalStatus = isRecaptured ? 'tampered' : 'verified';
-    const finalClassification = isRecaptured ? 'SCREEN_REPLAY' : 'AUTHENTIC_CAMERA';
+    const isRecaptured = Boolean(sensorResult.isRecaptured);
+    const imageScreenStats = sensorResult.imageScreenDetails;
+    
+    // Bug 5 fix: ML Analyzer Override based on Screen Replay
+    let finalClassification = isRecaptured ? 'SCREEN_REPLAY' : (mlResult?.classification || 'AUTHENTIC_CAMERA');
+    let aiProbability = isRecaptured ? 85.0 : (mlResult?.aiProbability || 0.02);
+    let finalAuraFlag = isRecaptured ? 'RED' : 'GREEN';
+    let finalStatus = isRecaptured ? 'tampered' : 'verified';
 
     const screenDefensePassed = !isRecaptured;
     const sensorsPassed = !isRecaptured && validSensors > 0;
+    
     let failureReason = null;
     if (isRecaptured) {
-      failureReason = replayReason || 'SECOND-COPY DETECTED (Screen Replay Photo): Electronic screen emission or digital UI detected';
+      failureReason = sensorResult.failureReason || 'SECOND-COPY DETECTED (Screen Replay Photo): Electronic screen emission or digital UI detected';
+    } else if (finalClassification === 'AI_GENERATED') {
+      finalAuraFlag = 'RED';
+      finalStatus = 'tampered';
+      failureReason = 'AI GENERATED MEDIA DETECTED';
     }
 
     const integrityScore = isRecaptured ? 25 : (sensorsPassed ? 98 : 45);
-    const aiProbability = isRecaptured ? 0.85 : 0.02;
     const overallConfidence = isRecaptured ? 20.0 : (sensorsPassed ? 99.7 : 50.0);
 
     console.log("[FINAL VERDICT]", {
@@ -217,12 +118,13 @@ const generateAuthenticityProof = async (req, res) => {
       finalAuraFlag,
       finalStatus,
       finalClassification,
-      isDisplayScreenImage,
+      isDisplayScreenImage: imageScreenStats?.isScreenReplay,
       lightAvg: sensorResult.lightAvg,
       lightRelVar: sensorResult.lightRelVar,
       magSpread: sensorResult.magSpread,
       magMax: sensorResult.magMax,
-      sharpStats: typeof imageScreenStats !== 'undefined' ? imageScreenStats : null
+      sharpStats: imageScreenStats || null,
+      mlProbability: mlResult?.aiProbability
     });
 
     // Generate device fingerprint

@@ -243,12 +243,7 @@ const verifyMedia = async (req, res) => {
     }
 
     const matchPercentage = proofFound ? (isExactMatch ? 100 : 15.0) : 0;
-    const isRecaptured = existingProof ? Boolean(
-      existingProof.integrityAnalysis?.isRecaptured || 
-      existingProof.isRecaptured || 
-      existingProof.integrityAnalysis?.screenDefense?.isRecaptured ||
-      existingProof.integrityAnalysis?.screenDefense?.result === 'failed'
-    ) : false;
+    const isRecaptured = existingProof ? Boolean(existingProof.isRecaptured) : false;
 
     const screenDefensePassed = existingProof ? (
       !isRecaptured && Boolean(

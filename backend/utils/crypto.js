@@ -120,9 +120,23 @@ const calculateLightStats = (readings) => {
   return { count: values.length, min, max, avg, spread: amplitude, amplitude, variance, stdDev, normalizedFlicker, relativeVariance, latest: values[values.length - 1] };
 };
 
+// Simple 1D Discrete Cosine Transform (DCT-II) for moiré pattern detection
+const calculate1DDCT = (signal) => {
+  const N = signal.length;
+  const dct = new Array(N).fill(0);
+  for (let k = 0; k < N; k++) {
+    let sum = 0;
+    for (let n = 0; n < N; n++) {
+      sum += signal[n] * Math.cos((Math.PI / N) * (n + 0.5) * k);
+    }
+    dct[k] = sum;
+  }
+  return dct;
+};
+
 /**
  * Digital Display Screen Replay Detector for Image Buffer
- * Detects IDE code windows, dark-mode terminal screens, browser displays, and digital tables.
+ * Detects moiré interference patterns (via DCT), IDE code windows, dark-mode terminal screens, and digital displays.
  */
 const detectDisplayReplay = async (base64OrBuffer) => {
   if (!base64OrBuffer) return { isScreenReplay: false, reason: "No image buffer provided" };
@@ -141,91 +155,110 @@ const detectDisplayReplay = async (base64OrBuffer) => {
     const channels = info.channels;
     const totalPixels = w * h;
 
-    let darkPixels = 0;   // dark background < 35 intensity
-    let brightPixels = 0; // high contrast text > 180 intensity
-    let ultraSharpEdges = 0;
-    let flatBlockCount = 0;
+    let darkPixels = 0;
+    let brightPixels = 0;
+    let edgeEnergy = 0;
+    let chromaticDispersion = 0;
+    let totalBrightness = 0;
 
-    const gray = new Uint8Array(totalPixels);
-    for (let i = 0; i < totalPixels; i++) {
-      const r = data[i * channels];
-      const g = data[i * channels + 1];
-      const b = data[i * channels + 2];
-      const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
-      gray[i] = lum;
+    const rowSums = new Array(h).fill(0);
+    const colSums = new Array(w).fill(0);
 
-      if (lum < 35) darkPixels++;
-      if (lum > 180) brightPixels++;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * channels;
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const brightness = (r + g + b) / 3;
+        
+        totalBrightness += brightness;
+        rowSums[y] += brightness;
+        colSums[x] += brightness;
+
+        if (brightness < 110) darkPixels++;
+        if (brightness > 130) brightPixels++;
+
+        if (x > 0) {
+          const pr = data[i - channels];
+          const pg = data[i - channels + 1];
+          const pb = data[i - channels + 2];
+          const prevBrightness = (pr + pg + pb) / 3;
+          
+          const diffLuma = Math.abs(brightness - prevBrightness);
+          if (diffLuma > 10) edgeEnergy += diffLuma;
+
+          const diffR = Math.abs(r - pr);
+          const diffG = Math.abs(g - pg);
+          const diffB = Math.abs(b - pb);
+          chromaticDispersion += Math.abs(diffR - diffG) + Math.abs(diffG - diffB);
+        }
+      }
     }
 
+    // FFT/DCT Moiré pattern detection
+    // Subsample row/col sums to length 64 to speed up DCT calculation
+    const subsampledRows = new Array(64).fill(0);
+    const subsampledCols = new Array(64).fill(0);
+    for (let i = 0; i < 64; i++) {
+      subsampledRows[i] = rowSums[i * 4] / w;
+      subsampledCols[i] = colSums[i * 4] / h;
+    }
+
+    const dctRows = calculate1DDCT(subsampledRows);
+    const dctCols = calculate1DDCT(subsampledCols);
+
+    // Analyze high frequency energy (indices 16 to 63)
+    let hfEnergyRows = 0;
+    let hfEnergyCols = 0;
+    for (let k = 16; k < 64; k++) {
+      hfEnergyRows += Math.abs(dctRows[k]);
+      hfEnergyCols += Math.abs(dctCols[k]);
+    }
+
+    // Normalize high frequency energy
+    const hfEnergyScore = (hfEnergyRows + hfEnergyCols) / (64 * 48);
+    const isMoireDetected = hfEnergyScore > 0.85;
+
+    const avgFrameBrightness = totalBrightness / totalPixels;
     const darkRatio = darkPixels / totalPixels;
     const brightRatio = brightPixels / totalPixels;
+    const avgEdgeIntensity = edgeEnergy / (totalPixels || 1);
+    const avgChromaticDispersion = chromaticDispersion / (totalPixels || 1);
 
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
-        const center = gray[y * w + x];
-        const diffH = Math.abs(center - gray[y * w + (x + 1)]);
-        const diffV = Math.abs(center - gray[(y + 1) * w + x]);
-        if (diffH > 70 || diffV > 70) {
-          ultraSharpEdges++;
-        }
-      }
-    }
+    const dispersionRatio = avgChromaticDispersion / (avgEdgeIntensity || 1);
+    const extremeContrastRatio = darkRatio + brightRatio;
 
-    const edgeRatio = ultraSharpEdges / totalPixels;
+    // Symmetric display logic using consolidated thresholds
+    const isAbsoluteScreen = avgChromaticDispersion > 4.0;
+    const isHighDpiTextScreen = avgChromaticDispersion > 2.2 && dispersionRatio > 1.1;
+    const isPhoneScreenImage = avgChromaticDispersion > 1.8 && extremeContrastRatio < 0.75;
+    const isDarkTerminal = darkRatio > 0.65 && dispersionRatio > 0.9 && avgChromaticDispersion > 1.2;
+    const isLightDigitalScreen = brightRatio > 0.65 && dispersionRatio > 0.9 && avgChromaticDispersion > 1.2;
 
-    // 8x8 block texture analysis
-    const blockSize = 8;
-    const blocksX = Math.floor(w / blockSize);
-    const blocksY = Math.floor(h / blockSize);
-    const totalBlocks = blocksX * blocksY;
-
-    for (let by = 0; by < blocksY; by++) {
-      for (let bx = 0; bx < blocksX; bx++) {
-        let blockSum = 0;
-        let blockSumSq = 0;
-        for (let dy = 0; dy < blockSize; dy++) {
-          for (let dx = 0; dx < blockSize; dx++) {
-            const val = gray[(by * blockSize + dy) * w + (bx * blockSize + dx)];
-            blockSum += val;
-            blockSumSq += val * val;
-          }
-        }
-        const blockMean = blockSum / 64;
-        const blockVar = (blockSumSq / 64) - (blockMean * blockMean);
-        if (blockVar < 2.5) {
-          flatBlockCount++;
-        }
-      }
-    }
-
-    const flatBlockRatio = flatBlockCount / totalBlocks;
-
-    // Screen detection heuristics:
-    // 1) Dark Mode Display / IDE / Terminal:
-    const isDarkModeScreen = darkRatio > 0.35 && (edgeRatio > 0.015 || brightRatio > 0.05);
-    // 2) Light Mode Digital UI / Calendar Grid / Monitor PDF:
-    const isLightDigitalScreen = flatBlockRatio > 0.45 && edgeRatio > 0.035;
-    // 3) Extreme digital contrast monitor:
-    const isExtremeDigitalDisplay = (darkRatio > 0.50 && edgeRatio > 0.01) || (darkRatio > 0.30 && flatBlockRatio > 0.35 && edgeRatio > 0.02);
-
-    const isScreenReplay = Boolean(isDarkModeScreen || isLightDigitalScreen || isExtremeDigitalDisplay);
+    const isDisplayScreenImage = Boolean(isAbsoluteScreen || isHighDpiTextScreen || isPhoneScreenImage || isDarkTerminal || isLightDigitalScreen || isMoireDetected);
 
     let reason = "Clean physical ambient capture verified";
-    if (isDarkModeScreen) {
-      reason = "SECOND-COPY DETECTED (Screen Replay Photo): Dark-mode digital display / terminal window detected";
+    if (isMoireDetected) {
+      reason = "SECOND-COPY DETECTED: Digital display subpixel moiré pattern detected";
+    } else if (isAbsoluteScreen || isPhoneScreenImage) {
+      reason = "SECOND-COPY DETECTED: Absolute screen/device detected";
+    } else if (isDarkTerminal) {
+      reason = "SECOND-COPY DETECTED: Digital dark display / terminal window detected";
     } else if (isLightDigitalScreen) {
-      reason = "SECOND-COPY DETECTED (Screen Replay Photo): Digital UI table/grid lines detected";
-    } else if (isExtremeDigitalDisplay) {
-      reason = "SECOND-COPY DETECTED (Screen Replay Photo): Digital monitor subpixel emission detected";
+      reason = "SECOND-COPY DETECTED: Digital light display screen detected";
     }
 
     return {
-      isScreenReplay,
-      darkRatio,
-      brightRatio,
-      edgeRatio,
-      flatBlockRatio,
+      isScreenReplay: isDisplayScreenImage,
+      hfEnergyScore: Number(hfEnergyScore.toFixed(3)),
+      avgFrameBrightness: Number(avgFrameBrightness.toFixed(1)),
+      darkRatio: Number(darkRatio.toFixed(3)),
+      brightRatio: Number(brightRatio.toFixed(3)),
+      avgEdgeIntensity: Number(avgEdgeIntensity.toFixed(3)),
+      avgChromaticDispersion: Number(avgChromaticDispersion.toFixed(3)),
+      dispersionRatio: Number(dispersionRatio.toFixed(3)),
+      isMoireDetected,
       reason,
     };
   } catch (err) {
@@ -268,6 +301,8 @@ const analyzeSensorIntegrity = async (sensorData = {}, metadata = {}, mediaData 
     lightSpread: 0,
     imageScreenDetails: null,
     anomalies: [],
+    magnetometerAvailable: false,
+    lightAvailable: false,
   };
 
   // 1. Direct Image Buffer Screen Forensics Check
@@ -291,6 +326,7 @@ const analyzeSensorIntegrity = async (sensorData = {}, metadata = {}, mediaData 
     ? calculateDetailedStats(magSamples)
     : (sensorData.magnetometer ? calculateDetailedStats(sensorData.magnetometer) : null);
 
+  analysis.magnetometerAvailable = Boolean(magStats && magStats.count >= 1);
   const magSpread = magStats ? magStats.spread : 0;
   const magMax = magStats ? magStats.max : 0;
   const magAvg = magStats ? magStats.avg : 0;
@@ -299,6 +335,7 @@ const analyzeSensorIntegrity = async (sensorData = {}, metadata = {}, mediaData 
     ? calculateLightStats(lightSamples)
     : (sensorData.light ? calculateLightStats(sensorData.light) : null);
 
+  analysis.lightAvailable = Boolean(lightStats && lightStats.count >= 1);
   const lightAvg = lightStats ? lightStats.avg : 0;
   const lightMax = lightStats ? lightStats.max : 0;
   const lightMin = lightStats ? lightStats.min : 0;
@@ -313,9 +350,10 @@ const analyzeSensorIntegrity = async (sensorData = {}, metadata = {}, mediaData 
   analysis.lightSpread = lightSpread;
 
   // 2. Hardware Sensor Telemetry Screen Criteria
+  // Using provisional thresholds pending real-device validation (Bug 3)
   const isSimulated = Boolean(sensorData?.isScreenReplaySimulated || metadata?.isScreenReplaySimulated);
-  const isMagScreen = Boolean((magSpread > 5.0) || (magAvg > 50.0));
-  const isLightScreen = Boolean(lightRelVar > 0.15 && lightAvg > 15.0);
+  const isMagScreen = analysis.magnetometerAvailable && Boolean((magSpread > 25.0) && (magAvg > 150.0));
+  const isLightScreen = analysis.lightAvailable && Boolean(lightRelVar > 0.25 && lightAvg > 25.0);
   const isSensorScreen = Boolean(isSimulated || isMagScreen || isLightScreen);
   const isImageScreen = Boolean(imageScreenResult.isScreenReplay);
 
