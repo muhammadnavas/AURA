@@ -433,13 +433,8 @@ export const CaptureScreen = ({ navigation, theme }) => {
         fileName,
       };
 
-      // Run proof generation and ML metadata analysis concurrently with enriched EXIF
-      const [proofResponse, mlResponse] = await Promise.all([
-        generateAuthenticityProof(prep.base64 || rawBase64, sensorData, metadata),
-        rawBase64
-          ? analyzeImageMetadata(rawBase64, fileName, 'image/jpeg', enrichedExif)
-          : Promise.resolve(null),
-      ]);
+      // Run proof generation (which now internally includes ML metadata analysis)
+      const proofResponse = await generateAuthenticityProof(prep.base64 || rawBase64, sensorData, metadata);
 
       console.log('[BACKEND CAPTURE RESPONSE]', JSON.stringify({
         success: proofResponse?.success,
@@ -466,17 +461,7 @@ export const CaptureScreen = ({ navigation, theme }) => {
         }
       }
 
-      const integrity = proofResponse?.proof?.integrityAnalysis || {};
-      const isRecaptured = Boolean(
-        proofResponse?.isRecaptured === true ||
-        proofResponse?.proof?.isRecaptured === true ||
-        proofResponse?.auraFlag === 'RED' ||
-        proofResponse?.status === 'tampered' ||
-        proofResponse?.proof?.auraFlag === 'RED' ||
-        proofResponse?.proof?.status === 'tampered' ||
-        integrity.isRecaptured === true
-      );
-
+      const isRecaptured = Boolean(proofResponse?.isRecaptured);
       const screenDefensePassed = !isRecaptured;
       const sensorsPassed = !isRecaptured;
       const auraFlag = isRecaptured ? 'RED' : (proofResponse?.auraFlag || 'GREEN');

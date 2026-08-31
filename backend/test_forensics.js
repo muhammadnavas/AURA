@@ -2,7 +2,7 @@ const { analyzeSensorIntegrity } = require("./utils/crypto");
 const sharp = require("sharp");
 
 async function runAllTests() {
-  console.log("=== RUNNING LIVE TERMINAL & IDLE SENSOR SCREEN DEFENSE TESTS ===\\n");
+  console.log("=== RUNNING LIVE TERMINAL & IDLE SENSOR SCREEN DEFENSE TESTS ===\n");
 
   // User Exact State: lightAvg: 3.77, magSpread: 0.80 over VS Code / Terminal Screen
   console.log("Test 1: Terminal/IDE Laptop Screen with idle sensors (lightAvg: 3.77, magSpread: 0.80)...");
@@ -39,7 +39,7 @@ async function runAllTests() {
     console.error("FAIL: Terminal laptop screen was not flagged as RED!");
     process.exit(1);
   } else {
-    console.log("PASS: Terminal laptop screen correctly triggered RED SCREEN_REPLAY.\\n");
+    console.log("PASS: Terminal laptop screen correctly triggered RED SCREEN_REPLAY.\n");
   }
 
   // Test 2: Real Physical Book Scan with same idle sensor readings
@@ -68,7 +68,32 @@ async function runAllTests() {
     console.error("FAIL: Real physical book was falsely flagged!");
     process.exit(1);
   } else {
-    console.log("PASS: Real physical book verified as GREEN authentic.\\n");
+    console.log("PASS: Real physical book verified as GREEN authentic.\n");
+  }
+
+  console.log("Test 3: Light-mode Screen with Moire Grid (No Sensors)...");
+  const moireBuf = Buffer.alloc(200 * 200 * 3);
+  for (let y = 0; y < 200; y++) {
+    for (let x = 0; x < 200; x++) {
+      const idx = (y * 200 + x) * 3;
+      // High frequency grid pattern to trigger DCT moire detection
+      const val = (x % 2 === 0 || y % 2 === 0) ? 200 : 50;
+      moireBuf[idx] = val;
+      moireBuf[idx+1] = val;
+      moireBuf[idx+2] = val;
+    }
+  }
+  const moireJpg = await sharp(moireBuf, { raw: { width: 200, height: 200, channels: 3 } }).jpeg().toBuffer();
+  const moireBase64 = moireJpg.toString("base64");
+
+  const noSensorTelemetry = {};
+  const result3 = await analyzeSensorIntegrity(noSensorTelemetry, {}, moireBase64);
+  console.log("Result 3 AuraFlag:", result3.auraFlag, "| isRecaptured:", result3.isRecaptured, "| Details:", result3.screenDefense.details);
+  if (result3.auraFlag !== "RED" || result3.isRecaptured !== true || !result3.imageScreenDetails.isMoireDetected) {
+    console.error("FAIL: Moire grid screen was not correctly identified using DCT!");
+    process.exit(1);
+  } else {
+    console.log("PASS: Moire grid screen successfully triggered RED SCREEN_REPLAY using DCT.\n");
   }
 
   console.log("ALL DIRECT IMAGE & SENSOR REPLAY TESTS PASSED WITH 100% ACCURACY!");
