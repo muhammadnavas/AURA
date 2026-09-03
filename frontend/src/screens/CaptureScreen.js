@@ -698,19 +698,6 @@ export const CaptureScreen = ({ navigation, theme }) => {
           )}
         </View>
 
-        {/* Live Second-Copy / Screen Replay Detection Warning */}
-        {Boolean(isCaptureActive && (sensorStats?.magnetometer?.latest > 45.0 || sensorStats?.magnetometer?.max > 45.0 || (sensorStats?.magnetometer?.max - sensorStats?.magnetometer?.min > 15.0) || sensorStats?.light?.relativeVariance > 0.30 || sensorStats?.isScreenEmissionDetected)) && (
-          <View style={styles.replayWarningCard}>
-            <Text style={styles.replayWarningIcon}>??</Text>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.replayWarningTitle}>SECOND-COPY DETECTED (Screen Replay Photo)</Text>
-              <Text style={styles.replayWarningDesc}>
-                High magnetometer EMI (${sensorStats?.magnetometer?.latest?.toFixed(1) || sensorStats?.magnetometer?.max?.toFixed(1)}�T > 50�T) � Monitor/laptop screen emission detected.
-              </Text>
-            </View>
-          </View>
-        )}
-
         {/* Environmental Shielding Status */}
         <Card theme={theme} style={styles.shieldCard}>
           <View style={styles.shieldRow}>

@@ -359,7 +359,7 @@ const normalizeProvidedExif = (exif) => {
  *   Model A — KNN on EXIF metadata
  *   Model B — Visual pixel CNN features
  *   Model C — Error Level Analysis (ELA)
- *   Model D — Groq VLM (llama-4-scout vision LLM)
+ *   Model D — Groq VLM (qwen3.8-27b vision LLM)
  *
  * @param {Buffer} imageBuffer
  * @param {object} providedExif - EXIF JSON provided by the client (since Expo Camera strips EXIF on Android)
@@ -431,7 +431,7 @@ const analyzeImageMetadata = async (imageBuffer, providedExif = {}) => {
     elaResult = { error: err.message, aiProbability: 0.5 };
   }
 
-  // ── 4.6. Model D: Groq VLM (llama-4-scout) ──
+  // ── 4.6. Model D: Groq VLM (qwen3.8-27b) ──
   let groqResult = null;
   let groqAiProb = 50;
   let groqAvailable = false;

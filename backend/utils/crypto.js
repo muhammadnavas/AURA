@@ -313,8 +313,14 @@ const analyzeSensorIntegrity = async (sensorData = {}, metadata = {}, mediaData 
   analysis.lightSpread = lightSpread;
 
   // 2. Hardware Sensor Telemetry Screen Criteria
+  // NOTE: A high *average* magnetometer reading (magAvg) is NOT a reliable screen signal on its
+  // own — Earth's ambient field plus nearby metal furniture/electronics/phone-case magnets routinely
+  // pushes a stable indoor reading past 50-90 uT with no screen present. A real display's EMI shows
+  // up as *jitter/variability* (spread) while the phone is held near it, not a static high baseline.
+  // Require actual spread — matching the natural baseline documented in FORENSIC_PIPELINE.md
+  // (~25-45 uT steady) — rather than flagging any elevated-but-stable ambient field.
   const isSimulated = Boolean(sensorData?.isScreenReplaySimulated || metadata?.isScreenReplaySimulated);
-  const isMagScreen = Boolean((magSpread > 5.0) || (magAvg > 50.0));
+  const isMagScreen = Boolean(magSpread > 25.0);
   const isLightScreen = Boolean(lightRelVar > 0.15 && lightAvg > 15.0);
   const isSensorScreen = Boolean(isSimulated || isMagScreen || isLightScreen);
   const isImageScreen = Boolean(imageScreenResult.isScreenReplay);

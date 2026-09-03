@@ -24,7 +24,7 @@ import { Card } from './Card';
 const CLASS_CONFIG = {
   AI_GENERATED: {
     label: 'AI GENERATED',
-    emoji: '??',
+    emoji: '🔴',
     tagline: 'Metadata fingerprint matches AI synthesis',
     color: (colors) => colors.tampered || '#EF4444',
     gaugeColor: '#EF4444',
@@ -33,7 +33,7 @@ const CLASS_CONFIG = {
   },
   AUTHENTIC_CAMERA: {
     label: 'AUTHENTIC CAMERA',
-    emoji: '??',
+    emoji: '🟢',
     tagline: 'Physical camera hardware EXIF verified',
     color: (colors) => colors.authentic || '#22C55E',
     gaugeColor: '#22C55E',
@@ -42,7 +42,7 @@ const CLASS_CONFIG = {
   },
   REAL_CAMERA: {
     label: 'REAL CAMERA',
-    emoji: '??',
+    emoji: '🟢',
     tagline: 'Physical camera metadata verified',
     color: (colors) => colors.authentic || '#22C55E',
     gaugeColor: '#22C55E',
@@ -51,7 +51,7 @@ const CLASS_CONFIG = {
   },
   UNCERTAIN: {
     label: 'UNCERTAIN',
-    emoji: '??',
+    emoji: '🟡',
     tagline: 'Metadata signals are ambiguous / Unverified',
     color: (colors) => colors.warning || '#F59E0B',
     gaugeColor: '#F59E0B',

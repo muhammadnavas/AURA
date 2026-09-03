@@ -15,6 +15,7 @@ const {
 } = require("../utils/crypto");
 const logger = require("../utils/logger");
 const { saveToLedger } = require("../utils/ledgerStore");
+const { analyzeScreenReplayWithGroq } = require("../utils/groqAnalyzer");
 
 // Max raw media payload size before Sharp: 30MB base64
 const MAX_MEDIA_SIZE_BYTES = 30 * 1024 * 1024;
@@ -123,22 +124,22 @@ const generateAuthenticityProof = async (req, res) => {
         const avgChromaticDispersion = chromaticDispersion / (totalPixels || 1);
 
         const dispersionRatio = avgChromaticDispersion / (avgEdgeIntensity || 1);
-        const extremeContrastRatio = darkRatio + brightRatio;
 
-        // 1. Digital Screen Fingerprints (Three distinct traps)
-        // Trap A: Absolute Screen (Desktops, Laptops, Browsers) -> High absolute dispersion
-        const isAbsoluteScreen = avgChromaticDispersion > 3.8;
-        
-        // Trap B: High-DPI UI/Text (Phones displaying text) -> Structural dispersion dominates edge intensity
-        const isHighDpiTextScreen = avgChromaticDispersion > 1.5 && dispersionRatio > 0.60;
-        
-        // Trap C: Flagship OLED Phones displaying natural images (Photos) -> Extreme high density, very low Moiré
-        // Modern OLEDs are so dense they only produce ~0.44 chromatic dispersion.
-        // We catch them by their midtones. Books have almost NO midtones (extremeContrastRatio > 0.90).
-        // If an image has high midtones (extremeContrastRatio < 0.85) AND structural dispersion > 0.40, it's an OLED screen.
-        const isPhoneScreenImage = avgChromaticDispersion > 0.40 && extremeContrastRatio < 0.85;
-
-        isDisplayScreenImage = Boolean(isAbsoluteScreen || isHighDpiTextScreen || isPhoneScreenImage);
+        // Digital Screen Fingerprint via chromatic dispersion.
+        // Three separately-tuned sub-rules (absolute dispersion / dispersion-ratio / contrast-gated)
+        // each caught DIFFERENT real photos as false positives across two rounds of real-device
+        // calibration — reflective/glossy subjects and backlighting legitimately push dispersion and
+        // dispersionRatio up on genuine camera photos, so gating on ratio/contrast alone doesn't
+        // reliably separate them. Collapsed to the one feature that has actually separated every
+        // real sample seen so far:
+        //   real photos measured:   1.361, 2.312
+        //   screen recaptures measured: 2.458, 3.369, 4.81, 5.242, 5.411
+        // Threshold sits at the midpoint of the tightest observed gap (2.312 -> 2.458). This margin
+        // is thin (based on only 5 real samples) — if a genuine photo with strong reflective/backlit
+        // chromatic aberration starts tripping this again, the pixel heuristic itself is reaching its
+        // limits and the fix should be a real corroborating signal (e.g. routing through the Groq
+        // vision model already wired up in metadataAnalyzer.js) rather than nudging this number again.
+        isDisplayScreenImage = avgChromaticDispersion > 2.4;
 
         // Determine if it was dark or light mode for telemetry/logging
         const isDarkModeScreen = isDisplayScreenImage && darkRatio > brightRatio;
@@ -168,6 +169,28 @@ const generateAuthenticityProof = async (req, res) => {
       }
     }
 
+    // Groq VLM corroboration — only invoked when the cheap pixel heuristic already suspects a
+    // screen (zero added latency on normal photos). Chromatic-dispersion math alone can't reliably
+    // separate genuine reflective/backlit photos from real screen recaptures — Groq looks at the
+    // image semantically instead, so it acts as a veto: if it clearly says this is a real-world
+    // photo, the pixel heuristic's suspicion is overridden rather than trusted blindly.
+    let groqScreenCheck = null;
+    if (isDisplayScreenImage && targetBuffer) {
+      try {
+        groqScreenCheck = await analyzeScreenReplayWithGroq(targetBuffer);
+        console.log('[GROQ SCREEN CHECK]', groqScreenCheck);
+        if (groqScreenCheck.success && !groqScreenCheck.isScreenReplay && groqScreenCheck.confidence >= 60) {
+          console.log(
+            `[GROQ VETO] Pixel heuristic suspected a screen but Groq disagrees (confidence ${groqScreenCheck.confidence}) - overriding to real-world photo.`
+          );
+          isDisplayScreenImage = false;
+          replayReason = null;
+        }
+      } catch (groqErr) {
+        console.error('[GROQ SCREEN CHECK ERROR]', groqErr.message);
+      }
+    }
+
     const sensorValidation = validateSensorData(sensorData);
     const validSensors = Object.values(sensorValidation).filter(Boolean).length;
 
@@ -193,16 +216,29 @@ const generateAuthenticityProof = async (req, res) => {
     const sensorResult = await analyzeSensorIntegrity(sensorData, metadata, mediaData);
 
     // Final decision logic
-    const isRecaptured = Boolean(isDisplayScreenImage);
+    // isDisplayScreenImage already reflects the Groq veto above (cleared when Groq confidently says
+    // the pixel heuristic misfired on a real-world photo). The sensor telemetry window is only
+    // ~180-200ms (3-4 samples), so magnetometer/light spread almost never shows meaningful variation
+    // regardless of what's being photographed — requiring it to CORROBORATE the pixel check (AND
+    // logic) silently disabled screen-replay detection entirely except in extreme cases. Use OR
+    // instead: either signal firing independently is enough.
+    const pixelSuspectsScreen = Boolean(isDisplayScreenImage);
+    const sensorSuspectsScreen = Boolean(sensorResult.isRecaptured);
+    const isRecaptured = pixelSuspectsScreen || sensorSuspectsScreen;
     const finalAuraFlag = isRecaptured ? 'RED' : 'GREEN';
     const finalStatus = isRecaptured ? 'tampered' : 'verified';
     const finalClassification = isRecaptured ? 'SCREEN_REPLAY' : 'AUTHENTIC_CAMERA';
-    
+
     const screenDefensePassed = !isRecaptured;
     const sensorsPassed = !isRecaptured && validSensors > 0;
     let failureReason = null;
     if (isRecaptured) {
-        failureReason = replayReason || 'SECOND-COPY DETECTED (Screen Replay Photo): Electronic screen emission or digital UI detected';
+        // Report whichever signal actually fired, preferring the pixel-based reason since it's the
+        // one that reliably distinguishes real photos from screen recaptures in practice.
+        failureReason = pixelSuspectsScreen
+          ? (replayReason || sensorResult.failureReason)
+          : (sensorResult.failureReason || replayReason);
+        failureReason = failureReason || 'SECOND-COPY DETECTED (Screen Replay Photo): Electronic screen emission or digital UI detected';
     }
 
     const integrityScore = isRecaptured ? 25 : (sensorsPassed ? 98 : 45);
@@ -211,10 +247,13 @@ const generateAuthenticityProof = async (req, res) => {
 
     console.log("[FINAL VERDICT]", {
       isRecaptured,
+      pixelSuspectsScreen,
+      sensorSuspectsScreen,
       finalAuraFlag,
       finalStatus,
       finalClassification,
       isDisplayScreenImage,
+      groqScreenCheck,
       lightAvg: sensorResult.lightAvg,
       lightRelVar: sensorResult.lightRelVar,
       magSpread: sensorResult.magSpread,
