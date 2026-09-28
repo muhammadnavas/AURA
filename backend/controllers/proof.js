@@ -16,6 +16,7 @@ const logger = require("../utils/logger");
 const { saveToLedger } = require("../utils/ledgerStore");
 const { analyzeImageMetadata } = require("../utils/metadataAnalyzer");
 const { analyzeWithGroq, analyzeScreenReplayWithGroq } = require("../analyzers/groqAnalyzer");
+const { analyzePRNU, analyzeBurstSensorConsistency } = require("../utils/prnuAnalyzer");
 
 // Max base64 image size: ~8MB (covers a full 6MP JPEG at quality 95)
 const MAX_MEDIA_SIZE_BYTES = 8 * 1024 * 1024;
@@ -73,7 +74,7 @@ const normalizeSensorPayload = (rawSensorData) => {
  */
 const generateAuthenticityProof = async (req, res) => {
   try {
-    const { mediaData, metadata = {}, prnuReferenceMedia = [] } = req.body;
+    const { mediaData, metadata = {}, prnuReferenceMedia = [], burstFrameMedia = [] } = req.body;
     const sensorData = normalizeSensorPayload(req.body.sensorData);
 
     // Validate all 6 sensor types
@@ -155,16 +156,34 @@ const generateAuthenticityProof = async (req, res) => {
       ? (Buffer.isBuffer(mediaData) ? mediaData : Buffer.from(String(mediaData).replace(/^data:image\/\w+;base64,/, ''), 'base64'))
       : null;
 
+    // Convert optional burst/reference frames without persisting them.
+    const burstFrameBuffers = Array.isArray(burstFrameMedia)
+      ? burstFrameMedia.slice(0, 3).map((frame) => {
+          if (Buffer.isBuffer(frame)) return frame;
+          if (typeof frame !== 'string') return null;
+          return Buffer.from(frame.replace(/^data:image\\/\\w+;base64,/, ''), 'base64');
+        }).filter((buffer) => buffer && buffer.length > 0)
+      : [];
+
+    const prnuReferenceBuffers = Array.isArray(prnuReferenceMedia)
+      ? prnuReferenceMedia.slice(0, 8).map((frame) => {
+          if (Buffer.isBuffer(frame)) return frame;
+          if (typeof frame !== 'string') return null;
+          return Buffer.from(frame.replace(/^data:image\\/\\w+;base64,/, ''), 'base64');
+        }).filter((buffer) => buffer && buffer.length > 0)
+      : [];
+
     // Run full pixel ML forensics, EXIF metadata extraction, and Groq VLM analysis concurrently
     let realMlAnalysis = null;
     let groqAnalysis = null;
     if (targetBuffer && targetBuffer.length > 0) {
       try {
-        const [mlRes, groqRes, screenReplayRes, prnuRes] = await Promise.all([
+        const [mlRes, groqRes, screenReplayRes, prnuRes, burstRes] = await Promise.all([
           analyzeImageMetadata(targetBuffer, metadata?.exif || metadata?.photoData?.exif),
           analyzeWithGroq(targetBuffer),
           analyzeScreenReplayWithGroq(targetBuffer),
           analyzePRNU(targetBuffer, prnuReferenceBuffers),
+          analyzeBurstSensorConsistency(burstFrameBuffers),
         ]);
         if (mlRes) {
           const { metadataFingerprint, ...restMl } = mlRes;
@@ -174,6 +193,7 @@ const generateAuthenticityProof = async (req, res) => {
             fileName: metadata?.fileName || 'capture.jpg',
             isMock: false,
             prnuAnalysis: prnuRes,
+            burstSensorConsistency: burstRes,
           };
         }
         groqAnalysis = {
@@ -246,6 +266,7 @@ const generateAuthenticityProof = async (req, res) => {
       exif: realMlAnalysis?.metadataFingerprint || metadata?.exif || {},
       mlAnalysis: realMlAnalysis,
       prnu: realMlAnalysis?.prnuAnalysis || null,
+      burstSensorConsistency: realMlAnalysis?.burstSensorConsistency || null,
       groq: groqAnalysis,
       sensorMetrics: sensorData,
       sensorData,
