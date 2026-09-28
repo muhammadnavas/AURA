@@ -73,7 +73,7 @@ const normalizeSensorPayload = (rawSensorData) => {
  */
 const generateAuthenticityProof = async (req, res) => {
   try {
-    const { mediaData, metadata = {} } = req.body;
+    const { mediaData, metadata = {}, prnuReferenceMedia = [] } = req.body;
     const sensorData = normalizeSensorPayload(req.body.sensorData);
 
     // Validate all 6 sensor types
@@ -160,10 +160,11 @@ const generateAuthenticityProof = async (req, res) => {
     let groqAnalysis = null;
     if (targetBuffer && targetBuffer.length > 0) {
       try {
-        const [mlRes, groqRes, screenReplayRes] = await Promise.all([
+        const [mlRes, groqRes, screenReplayRes, prnuRes] = await Promise.all([
           analyzeImageMetadata(targetBuffer, metadata?.exif || metadata?.photoData?.exif),
           analyzeWithGroq(targetBuffer),
           analyzeScreenReplayWithGroq(targetBuffer),
+          analyzePRNU(targetBuffer, prnuReferenceBuffers),
         ]);
         if (mlRes) {
           const { metadataFingerprint, ...restMl } = mlRes;
@@ -172,6 +173,7 @@ const generateAuthenticityProof = async (req, res) => {
             metadataFingerprint,
             fileName: metadata?.fileName || 'capture.jpg',
             isMock: false,
+            prnuAnalysis: prnuRes,
           };
         }
         groqAnalysis = {
@@ -243,6 +245,7 @@ const generateAuthenticityProof = async (req, res) => {
       metadataFingerprint: realMlAnalysis?.metadataFingerprint || metadata?.exif || {},
       exif: realMlAnalysis?.metadataFingerprint || metadata?.exif || {},
       mlAnalysis: realMlAnalysis,
+      prnu: realMlAnalysis?.prnuAnalysis || null,
       groq: groqAnalysis,
       sensorMetrics: sensorData,
       sensorData,
@@ -314,6 +317,7 @@ const generateAuthenticityProof = async (req, res) => {
       imageScreenStats,
       spatiotemporalData,
       mlAnalysis: realMlAnalysis,
+      prnu: realMlAnalysis?.prnuAnalysis || null,
       groq: groqAnalysis,
       metadataFingerprint: realMlAnalysis?.metadataFingerprint || metadata?.exif || {},
       exif: realMlAnalysis?.metadataFingerprint || metadata?.exif || {},
