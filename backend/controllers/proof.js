@@ -161,7 +161,7 @@ const generateAuthenticityProof = async (req, res) => {
       ? burstFrameMedia.slice(0, 3).map((frame) => {
           if (Buffer.isBuffer(frame)) return frame;
           if (typeof frame !== 'string') return null;
-          return Buffer.from(frame.replace(/^data:image\\/\\w+;base64,/, ''), 'base64');
+          return Buffer.from(frame.replace(/^data:image\/\w+;base64,/, ''), 'base64');
         }).filter((buffer) => buffer && buffer.length > 0)
       : [];
 
@@ -169,7 +169,7 @@ const generateAuthenticityProof = async (req, res) => {
       ? prnuReferenceMedia.slice(0, 8).map((frame) => {
           if (Buffer.isBuffer(frame)) return frame;
           if (typeof frame !== 'string') return null;
-          return Buffer.from(frame.replace(/^data:image\\/\\w+;base64,/, ''), 'base64');
+          return Buffer.from(frame.replace(/^data:image\/\w+;base64,/, ''), 'base64');
         }).filter((buffer) => buffer && buffer.length > 0)
       : [];
 
