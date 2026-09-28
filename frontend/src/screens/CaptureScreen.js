@@ -517,6 +517,11 @@ export const CaptureScreen = ({ navigation, theme }) => {
             encoding: 'base64',
           });
           if (frameBase64) burstFrameMedia.push(frameBase64);
+          try {
+            await FileSystem.deleteAsync(frameUri, { idempotent: true });
+          } catch (_) {
+            // Auxiliary frame cleanup is best-effort.
+          }
         } catch (frameErr) {
           console.warn('[AURA] Could not read auxiliary burst frame:', frameErr.message);
         }
