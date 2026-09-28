@@ -79,12 +79,13 @@ const handleApiError = (actionName, error) => {
 /**
  * Generate authenticity proof from media data
  */
-export const generateAuthenticityProof = async (mediaData, sensorData, metadata) => {
+export const generateAuthenticityProof = async (mediaData, sensorData, metadata, burstFrameMedia = []) => {
   try {
     const response = await apiClient.post('/media/generate-proof', {
       mediaData,
       sensorData,
       metadata,
+      burstFrameMedia,
       timestamp: new Date().toISOString(),
     });
 

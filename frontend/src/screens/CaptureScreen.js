@@ -508,6 +508,25 @@ export const CaptureScreen = ({ navigation, theme }) => {
         fileName,
       };
 
+      // Read the two auxiliary burst frames only for sensor-consistency analysis.
+      // They are not saved to the gallery or shown to the user.
+      const burstFrameMedia = [];
+      for (const frameUri of photo?.burstFrames || []) {
+        try {
+          const frameBase64 = await FileSystem.readAsStringAsync(frameUri, {
+            encoding: 'base64',
+          });
+          if (frameBase64) burstFrameMedia.push(frameBase64);
+          try {
+            await FileSystem.deleteAsync(frameUri, { idempotent: true });
+          } catch (_) {
+            // Auxiliary frame cleanup is best-effort.
+          }
+        } catch (frameErr) {
+          console.warn('[AURA] Could not read auxiliary burst frame:', frameErr.message);
+        }
+      }
+
       // Use compressed image for ML (much smaller payload — avoids 413/timeout errors)
       // Falls back to rawBase64 if compression failed
       const mlBase64 = prep.base64 || rawBase64;
@@ -515,7 +534,7 @@ export const CaptureScreen = ({ navigation, theme }) => {
       setUploadProgress(85);
       // Run proof generation and ML metadata analysis concurrently with enriched EXIF
       const [proofResponse, mlResponse] = await Promise.all([
-        generateAuthenticityProof(prep.base64 || rawBase64, sensorData, metadata),
+        generateAuthenticityProof(prep.base64 || rawBase64, sensorData, metadata, burstFrameMedia),
         mlBase64
           ? analyzeImageMetadata(mlBase64, fileName, 'image/jpeg', enrichedExif)
           : Promise.resolve(null),
