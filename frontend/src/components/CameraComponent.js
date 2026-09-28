@@ -74,13 +74,29 @@ export const CameraComponent = ({
 
       // Phase 2 – snap
       setCapturePhase('snapping');
+      // One user-initiated shutter action captures a short internal burst.
+      // The first frame remains the user's photo; auxiliary frames are used only
+      // for sensor-consistency analysis and are never saved to the gallery.
       const photo = await cameraRef.current.takePictureAsync({
         quality: 0.95,
         exif: true,
       });
 
+      const burstFrames = [];
+      for (let i = 0; i < 2; i++) {
+        try {
+          const frame = await cameraRef.current.takePictureAsync({
+            quality: 0.75,
+            exif: false,
+          });
+          if (frame?.uri) burstFrames.push(frame.uri);
+        } catch (burstError) {
+          console.warn('[AURA] Auxiliary burst frame unavailable:', burstError.message);
+        }
+      }
+
       setCapturePhase(null);
-      onPhotoTaken?.(photo);
+      onPhotoTaken?.({ ...photo, burstFrames });
     } catch (error) {
       console.error('Error taking photo:', error);
       setCapturePhase(null);
