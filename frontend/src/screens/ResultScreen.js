@@ -397,24 +397,48 @@ export const ResultScreen = ({ route, navigation, theme }) => {
     resolvedGroq?.screenReplay?.isScreenReplay === true
   );
 
+  const isGroqScreenReplay = Boolean(
+    resolvedGroq?.screenReplay?.success === true &&
+    resolvedGroq?.screenReplay?.isScreenReplay === true
+  );
+
   const isGroqConfirmedRealWorld = Boolean(
     resolvedGroq?.screenReplay?.success === true &&
     resolvedGroq?.screenReplay?.isScreenReplay === false &&
     (resolvedGroq?.screenReplay?.confidence ?? 0) >= 80
   );
 
-  const isScreenReplayAttack = isGroqConfirmedRealWorld
-    ? false
-    : (isRecaptured || screenCaptureByML || Boolean(resolvedGroq?.screenReplay?.isScreenReplay));
+  const isScreenReplayAttack = isGroqScreenReplay
+    ? true
+    : (isGroqConfirmedRealWorld
+      ? false
+      : (isRecaptured || screenCaptureByML || verification.classification === 'SCREEN_RECAPTURE'));
 
   const hashValid = isCaptureMode ? true : isHashMatch;
   const mlAiProbability = mlAnalysis?.aiProbability ?? 0;
-  const groqAiProb = resolvedGroq?.imageAnalysis?.success ? (resolvedGroq?.imageAnalysis?.aiProbability ?? 0) : 0;
+  const groqHasResult = Boolean(resolvedGroq?.imageAnalysis?.success === true);
+  const groqAiProb = groqHasResult ? (resolvedGroq?.imageAnalysis?.aiProbability ?? 0) : 0;
   const isGroqAiDetected = Boolean(
-    resolvedGroq?.imageAnalysis?.success &&
-    (resolvedGroq?.imageAnalysis?.groqClassification === 'AI_GENERATED' || groqAiProb >= 70)
+    groqHasResult &&
+    (resolvedGroq?.imageAnalysis?.groqClassification === 'AI_GENERATED' || groqAiProb >= 50)
   );
-  const effectiveAiProbability = Math.max(mlAiProbability, groqAiProb);
+  const isGroqRealDetected = Boolean(
+    !isScreenReplayAttack &&
+    groqHasResult &&
+    resolvedGroq?.imageAnalysis?.groqClassification === 'REAL_CAMERA' &&
+    groqAiProb < 50
+  );
+  const effectiveAiProbability = groqHasResult ? groqAiProb : mlAiProbability;
+
+  const isAiGeneratedResult = Boolean(
+    !isScreenReplayAttack &&
+    (isGroqAiDetected || verification.classification === 'AI_GENERATED' || (!groqHasResult && effectiveAiProbability >= 70))
+  );
+  const isRealCameraResult = Boolean(
+    !isScreenReplayAttack &&
+    !isAiGeneratedResult &&
+    (isGroqRealDetected || (!isHashMatch && verification.classification === 'REAL_CAMERA'))
+  );
 
   const screenFailed = verification.screenDefense?.result === 'failed' || verification.screenDefense?.isRecaptured === true;
   const physicsFailed = verification.physicsDefense?.result === 'failed';
@@ -426,15 +450,13 @@ export const ResultScreen = ({ route, navigation, theme }) => {
   // ─── Result Screen Banner Decision Engine ───
   let evaluatedFlag = 'GREEN';
 
-  // PRIORITY 1: Screen replay attack, tampered status, high AI probability, or failed screen/physics defenses trigger RED flag regardless of capture mode
-  if (isScreenReplayAttack || status === 'tampered' || effectiveAiProbability >= 70 || isGroqAiDetected || screenFailed || physicsFailed) {
+  // PRIORITY 1: Screen captured, AI generated, tampered, or failed defenses trigger RED flag
+  if (isScreenReplayAttack || isAiGeneratedResult || status === 'tampered' || screenFailed || physicsFailed) {
     evaluatedFlag = 'RED';
-  } else if (isCaptureMode) {
+  } else if (isCaptureMode || isRealCameraResult) {
     evaluatedFlag = 'GREEN';
-  } else if (!isHashMatch && effectiveAiProbability >= 70) {
-    evaluatedFlag = 'RED';
   } else if (!isHashMatch) {
-    // Unregistered external upload without authentic ledger proof -> YELLOW (Unverified External Media)
+    // Unregistered external upload without Groq classification or ledger proof -> YELLOW
     evaluatedFlag = 'YELLOW';
   } else if (status === 'unverified' || !hasHardwareExif || effectiveAiProbability >= 25) {
     evaluatedFlag = 'YELLOW';
@@ -460,7 +482,14 @@ export const ResultScreen = ({ route, navigation, theme }) => {
   const effectiveMlAnalysis = mlAnalysis ? {
     ...mlAnalysis,
     aiProbability: effectiveAiProbability,
-    classification: isGroqAiDetected ? 'AI_GENERATED' : mlAnalysis.classification,
+    classification: isScreenReplayAttack
+      ? 'SCREEN_RECAPTURE'
+      : (isAiGeneratedResult
+        ? 'AI_GENERATED'
+        : (isRealCameraResult ? 'REAL_CAMERA' : mlAnalysis.classification)),
+    groqConfidence: isScreenReplayAttack
+      ? (resolvedGroq?.screenReplay?.success ? resolvedGroq.screenReplay.confidence : null)
+      : (groqHasResult ? (resolvedGroq.imageAnalysis.confidence ?? null) : null),
   } : null;
   const activeProofId = proof.id || verification.proofId || 'AURA-VERIFIED';
 
@@ -504,8 +533,10 @@ export const ResultScreen = ({ route, navigation, theme }) => {
   const badgeConfig = {
     GREEN: {
       icon: '✓',
-      title: 'A.U.R.A. Verified',
-      subtitle: 'Environmental Physics Sealed / Cryptographic Proof Valid',
+      title: isRealCameraResult ? 'REAL' : 'A.U.R.A. Verified',
+      subtitle: isRealCameraResult
+        ? (resolvedGroq?.imageAnalysis?.reasoning || 'Real camera photograph verified by Groq vision analysis')
+        : 'Environmental Physics Sealed / Cryptographic Proof Valid',
       color: colors.authentic || '#22C55E',
     },
     YELLOW: {
@@ -515,11 +546,15 @@ export const ResultScreen = ({ route, navigation, theme }) => {
       color: colors.warning || '#F59E0B',
     },
     RED: {
-      icon: '✗',
-      title: isRecaptured ? 'SCREEN RECAPTURE DETECTED' : 'Integrity Failure',
-      subtitle: isRecaptured 
-        ? 'Photo of a digital screen (Display PWM flicker & subpixel grid detected)' 
-        : 'Physics violation or high AI generation probability',
+      icon: isScreenReplayAttack ? '📺' : (isAiGeneratedResult ? '🤖' : '✗'),
+      title: isScreenReplayAttack
+        ? 'SCREEN CAPTURED'
+        : (isAiGeneratedResult ? 'AI GENERATED' : 'Integrity Failure'),
+      subtitle: isScreenReplayAttack
+        ? (resolvedGroq?.screenReplay?.reasoning || 'Photo of a digital screen (Display PWM flicker & subpixel grid detected)')
+        : (isAiGeneratedResult
+          ? (resolvedGroq?.imageAnalysis?.reasoning || 'Synthetic AI-generated image detected by Groq vision analysis')
+          : 'Physics violation or high AI generation probability'),
       color: colors.error || '#EF4444',
     },
   };

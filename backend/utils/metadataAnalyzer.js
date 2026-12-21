@@ -3,7 +3,7 @@
  *
  * Classifies an image as AI-generated or real-camera capture using:
  *  1. EXIF/KNN model  — 13-dim metadata feature vector, k=5 KNN
- *  2. Visual ML model — pixel-level CNN-inspired logistic regression
+ *  2. Visual ML model — pixel-level logistic regression
  *     (noise energy, block variance, edge density, chromatic aberration…)
  *  3. Ensemble fusion — weighted combination of both model probabilities
  *  4. Weighted signal report for UI display
@@ -352,7 +352,7 @@ const normalizeProvidedExif = (exif) => {
 /**
  * Analyze image with dual-model ensemble:
  *   Model A — KNN on EXIF metadata (weight: 0.45)
- *   Model B — Visual pixel CNN features (weight: 0.55)
+ *   Model B — Visual ML features (weight: 0.55)
  *
  * @param {Buffer} imageBuffer
  * @param {object} providedExif - EXIF JSON provided by the client (since Expo Camera strips EXIF on Android)
@@ -461,7 +461,7 @@ const analyzeImageMetadata = async (imageBuffer, providedExif = {}) => {
   // HARD OVERRIDE / PHYSICAL GATE:
   // If physical EXIF presence score >= 70% (has Make, Model, Exposure, F-Number, ISO, etc.)
   // and no explicit AI software tag is present:
-  // Document photos, high-contrast text, or clean macros have sharp edges that confuse visual CNNs.
+  // Document photos, high-contrast text, or clean macros have sharp edges that confuse Visual ML models.
   // Physical optical hardware proof (Make/Model/ISO/Shutter/Lens) is ground truth physics!
   if (exifScore >= 70 && !isExplicitAi) {
     // Cap visual & ELA false-positive penalties

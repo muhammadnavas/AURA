@@ -67,7 +67,7 @@ export const HomeScreen = ({ navigation, theme }) => {
           <View style={styles.stepDivider} />
           <StepItem
             number="2"
-            title="Visual Optics Forensics (CNN)"
+            title="Visual ML Forensics"
             desc="Analyze spatial noise energy & DCT block variance"
             theme={theme}
           />

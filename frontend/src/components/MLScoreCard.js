@@ -247,7 +247,9 @@ export const MLScoreCard = ({ analysis, isRecaptured = false, screenConfidence =
   const weightedRealScore = 100 - weightedAiRisk;
 
   let displayConfidence;
-  if (isScreenCapture) {
+  if (analysis.groqConfidence != null) {
+    displayConfidence = parseFloat(Number(analysis.groqConfidence).toFixed(1));
+  } else if (isScreenCapture) {
     displayConfidence = screenConfidence != null 
       ? parseFloat(Number(screenConfidence).toFixed(1))
       : (analysis.screenScore != null ? parseFloat(((analysis.screenScore <= 1 ? analysis.screenScore * 100 : analysis.screenScore)).toFixed(1)) : 95.0);
@@ -323,7 +325,7 @@ export const MLScoreCard = ({ analysis, isRecaptured = false, screenConfidence =
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: spacing.sm }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: spacing.sm }}>
             <Text style={{ fontSize: 14 }}>👁</Text>
-            <Text style={{ ...typography.callout, color: colors.text, fontWeight: '600' }}>Visual Optics (CNN)</Text>
+            <Text style={{ ...typography.callout, color: colors.text, fontWeight: '600' }}>Visual ML</Text>
           </View>
           <Text style={{ ...typography.callout, color: (analysis.visualAiProbability ?? 0) > 30 ? colors.error : colors.authentic, fontWeight: '700', flexShrink: 0 }}>
             {analysis.visualAiProbability ?? 0}% AI Risk

@@ -97,6 +97,8 @@ const verifyMedia = async (req, res) => {
     let autoCertifiedProof = null;
     let isExternalScreenRecapture = false;
     let isExternalAiGenerated = false;
+    let isExternalRealCamera = false;
+    let externalClassification = null;
     let externalAnalysisResults = null;
 
     if (!existingProof && imagePayload) {
@@ -117,83 +119,100 @@ const verifyMedia = async (req, res) => {
             (mlRes?.screenScore ?? 0) >= 0.50 ||
             (mlRes?.screenScore ?? 0) >= 50
           );
-          const isGroqScreenReplay = Boolean(screenReplayRes?.isScreenReplay === true);
+          const isGroqScreenReplay = Boolean(
+            screenReplayRes?.success === true &&
+            screenReplayRes?.isScreenReplay === true
+          );
           const isGroqConfirmedRealWorld = Boolean(
             screenReplayRes?.success === true &&
             screenReplayRes?.isScreenReplay === false &&
             (screenReplayRes?.confidence ?? 0) >= 80
           );
 
-          const isScreenRecaptureDetected = isGroqConfirmedRealWorld
-            ? false
-            : (isGroqScreenReplay || isMlScreenRecapture);
+          const isScreenRecaptureDetected = isGroqScreenReplay
+            ? true
+            : (isGroqConfirmedRealWorld ? false : isMlScreenRecapture);
 
           const aiProb = mlRes?.aiProbability ?? 0;
-          const groqAiProb = groqRes?.success ? (groqRes.aiProbability ?? 0) : 0;
+          const groqHasResult = Boolean(groqRes?.success === true);
+          const groqAiProb = groqHasResult ? (groqRes.aiProbability ?? 0) : 0;
           const isGroqAiDetected = Boolean(
-            groqRes?.success &&
-            (groqRes.groqClassification === 'AI_GENERATED' || groqAiProb >= 70)
+            groqHasResult &&
+            (groqRes.groqClassification === 'AI_GENERATED' || groqAiProb >= 50)
           );
-          const isRealCamClass = mlRes?.classification === 'REAL_CAMERA' || mlRes?.classification === 'AUTHENTIC_CAMERA' || groqRes?.groqClassification === 'REAL_CAMERA' || groqRes?.groqClassification === 'REAL_WORLD';
+          const isGroqRealDetected = Boolean(
+            groqHasResult &&
+            groqRes.groqClassification === 'REAL_CAMERA' &&
+            groqAiProb < 50
+          );
+          const isRealCamClass = mlRes?.classification === 'REAL_CAMERA' || mlRes?.classification === 'AUTHENTIC_CAMERA' || isGroqRealDetected;
 
           if (isScreenRecaptureDetected) {
             isExternalScreenRecapture = true;
-            logger.warn(`🔴 External upload rejected: Screen recapture detected (ML score: ${mlRes?.screenScore || 0}, Groq replay: ${isGroqScreenReplay})`);
-          } else if (isGroqAiDetected || aiProb >= 70) {
+            externalClassification = 'SCREEN_RECAPTURE';
+            logger.warn(`🔴 External upload classified as SCREEN CAPTURED (ML score: ${mlRes?.screenScore || 0}, Groq replay: ${isGroqScreenReplay})`);
+          } else if (isGroqAiDetected || (!groqHasResult && aiProb >= 70)) {
             isExternalAiGenerated = true;
-            logger.warn(`🔴 External upload rejected: AI generation detected (Groq: ${groqAiProb}%, ML: ${aiProb}%)`);
-          } else if (aiProb <= 25 && groqAiProb <= 35 && isRealCamClass) {
-            // Forensic ML & Groq VLM confirm real camera photo with 0% screen risk and low AI risk (<= 25%)
-            const newProofId = formatProofId();
-            const baseUrl = process.env.VERIFICATION_BASE_URL || process.env.EXPO_PUBLIC_API_BASE_URL || 'https://aura-app.com/verify';
-            const verificationUrl = baseUrl.endsWith('/') ? `${baseUrl}${newProofId}` : `${baseUrl}/${newProofId}`;
+            externalClassification = 'AI_GENERATED';
+            logger.warn(`🔴 External upload classified as AI GENERATED (Groq: ${groqAiProb}%, ML: ${aiProb}%)`);
+          } else if (isGroqRealDetected) {
+            isExternalRealCamera = true;
+            externalClassification = 'REAL_CAMERA';
+            logger.info(`🟢 External upload classified as REAL CAMERA by Groq (Groq AI prob: ${groqAiProb}%, confidence: ${groqRes?.confidence ?? 0}%)`);
 
-            let watermarkedImage = imagePayload;
-            try {
-              watermarkedImage = await watermarkImage(imagePayload, newProofId, metadata?.uploadedAt || new Date().toISOString(), verificationUrl);
-            } catch (wErr) {
-              logger.warn(`Watermarking fallback: ${wErr.message}`);
-            }
+            if (aiProb <= 25 && groqAiProb <= 35 && isRealCamClass) {
+              // Forensic ML & Groq VLM confirm real camera photo with 0% screen risk and low AI risk (<= 25%)
+              const newProofId = formatProofId();
+              const baseUrl = process.env.VERIFICATION_BASE_URL || process.env.EXPO_PUBLIC_API_BASE_URL || 'https://aura-app.com/verify';
+              const verificationUrl = baseUrl.endsWith('/') ? `${baseUrl}${newProofId}` : `${baseUrl}/${newProofId}`;
 
-            const finalImageHash = watermarkedImage ? generateImageHash(watermarkedImage) : (safeUploadedHash || generateHash({ newProofId, date: Date.now() }));
-
-            autoCertifiedProof = {
-              proofId: newProofId,
-              hash: finalImageHash,
-              imageHash: finalImageHash,
-              status: 'authentic',
-              confidence: mlRes?.confidence || 96.5,
-              integrityScore: 95,
-              auraFlag: 'GREEN',
-              metadata: {
-                ...(metadata || {}),
-                exif: metadata?.exif || mlRes?.metadataFingerprint || {},
-                ml: mlRes,
-                groq: { imageAnalysis: groqRes, screenReplay: screenReplayRes },
-                certifiedAt: new Date().toISOString(),
-                verifiedFrom: 'AURA Validator (Post-Analysis Verification)',
-              },
-              imageData: watermarkedImage,
-            };
-
-            if (isDbConnected()) {
+              let watermarkedImage = imagePayload;
               try {
-                const createdProofDoc = new Proof(autoCertifiedProof);
-                await createdProofDoc.save();
-                saveToLedger(newProofId, autoCertifiedProof);
-                logger.info(`✅ Auto-certified & sealed external photo in AURA ledger (${newProofId})`);
-              } catch (dbSaveErr) {
-                logger.warn(`Could not save auto-certified proof to MongoDB: ${dbSaveErr.message}`);
+                watermarkedImage = await watermarkImage(imagePayload, newProofId, metadata?.uploadedAt || new Date().toISOString(), verificationUrl);
+              } catch (wErr) {
+                logger.warn(`Watermarking fallback: ${wErr.message}`);
               }
-            } else {
-              saveToLedger(newProofId, autoCertifiedProof);
-            }
 
-            existingProof = autoCertifiedProof;
-            proofFound = true;
-            matchedProofId = newProofId;
-            isExactMatch = true;
-            storedHash = finalImageHash;
+              const finalImageHash = watermarkedImage ? generateImageHash(watermarkedImage) : (safeUploadedHash || generateHash({ newProofId, date: Date.now() }));
+
+              autoCertifiedProof = {
+                proofId: newProofId,
+                hash: finalImageHash,
+                imageHash: finalImageHash,
+                status: 'authentic',
+                confidence: groqRes?.confidence || mlRes?.confidence || 96.5,
+                integrityScore: 95,
+                auraFlag: 'GREEN',
+                metadata: {
+                  ...(metadata || {}),
+                  exif: metadata?.exif || mlRes?.metadataFingerprint || {},
+                  ml: mlRes,
+                  groq: { imageAnalysis: groqRes, screenReplay: screenReplayRes },
+                  certifiedAt: new Date().toISOString(),
+                  verifiedFrom: 'AURA Validator (Post-Analysis Verification)',
+                },
+                imageData: watermarkedImage,
+              };
+
+              if (isDbConnected()) {
+                try {
+                  const createdProofDoc = new Proof(autoCertifiedProof);
+                  await createdProofDoc.save();
+                  saveToLedger(newProofId, autoCertifiedProof);
+                  logger.info(`✅ Auto-certified & sealed external photo in AURA ledger (${newProofId})`);
+                } catch (dbSaveErr) {
+                  logger.warn(`Could not save auto-certified proof to MongoDB: ${dbSaveErr.message}`);
+                }
+              } else {
+                saveToLedger(newProofId, autoCertifiedProof);
+              }
+
+              existingProof = autoCertifiedProof;
+              proofFound = true;
+              matchedProofId = newProofId;
+              isExactMatch = true;
+              storedHash = finalImageHash;
+            }
           }
         }
       } catch (autoCertErr) {
@@ -216,8 +235,12 @@ const verifyMedia = async (req, res) => {
         : (isExternalScreenRecapture
           ? (externalAnalysisResults?.screenReplayRes?.confidence || 95.0)
           : (isExternalAiGenerated
-            ? Math.max(externalAnalysisResults?.groqRes?.aiProbability || 0, externalAnalysisResults?.mlRes?.aiProbability || 0, 90.0)
-            : 0)));
+            ? (externalAnalysisResults?.groqRes?.success
+              ? (externalAnalysisResults.groqRes.confidence || externalAnalysisResults.groqRes.aiProbability || 90.0)
+              : Math.max(externalAnalysisResults?.mlRes?.aiProbability || 0, 90.0))
+            : (isExternalRealCamera
+              ? (externalAnalysisResults?.groqRes?.confidence || (100 - (externalAnalysisResults?.groqRes?.aiProbability ?? 0)) || 90.0)
+              : 0))));
 
     let status;
     let auraFlag;
@@ -241,13 +264,21 @@ const verifyMedia = async (req, res) => {
     } else if (isExternalScreenRecapture) {
       status = 'tampered';
       auraFlag = 'RED';
-      message = '🔴 SCREEN RECAPTURE DETECTED';
-      statusDetails = 'External image rejected: Optical subpixel grid and PWM flicker interference detected (No AURA tag issued)';
+      message = 'SCREEN CAPTURED';
+      statusDetails = externalAnalysisResults?.screenReplayRes?.reasoning
+        || 'External image classified as screen captured by Groq vision analysis';
     } else if (isExternalAiGenerated) {
       status = 'tampered';
       auraFlag = 'RED';
-      message = '✗ AI-GENERATED MEDIA DETECTED';
-      statusDetails = 'External image rejected: Synthetic generative AI patterns detected in image forensics (No AURA tag issued)';
+      message = 'AI GENERATED';
+      statusDetails = externalAnalysisResults?.groqRes?.reasoning
+        || 'External image classified as AI-generated by Groq vision analysis';
+    } else if (isExternalRealCamera) {
+      status = 'authentic';
+      auraFlag = 'GREEN';
+      message = 'REAL';
+      statusDetails = externalAnalysisResults?.groqRes?.reasoning
+        || 'External image classified as a real camera photograph by Groq vision analysis';
     } else {
       status = 'unverified';
       auraFlag = 'YELLOW';
@@ -256,10 +287,14 @@ const verifyMedia = async (req, res) => {
     }
 
     const verificationId = `VERIF_${uuidv4()}`;
+    const resolvedClassification = externalClassification
+      || (existingProof && isExactMatch && isProofAuthentic ? 'REAL_CAMERA' : null);
+
     const verificationResult = {
       verificationId,
       proofId: matchedProofId,
       status,
+      classification: resolvedClassification,
       confidence,
       auraFlag,
       statusMessage: message,
@@ -276,12 +311,14 @@ const verifyMedia = async (req, res) => {
       metadataConsistency: isExactMatch ? 'consistent' : 'unknown',
       timestamp: new Date().toISOString(),
       screenDefense: {
-        result: (isExactMatch && isProofAuthentic) ? 'passed' : ((proofFound || isExternalScreenRecapture) ? 'failed' : 'unknown'),
+        result: ((isExactMatch && isProofAuthentic) || isExternalRealCamera) ? 'passed' : ((proofFound || isExternalScreenRecapture) ? 'failed' : 'unknown'),
         magnetometerPassed: (isExactMatch && isProofAuthentic),
         lightFlickerPassed: (isExactMatch && isProofAuthentic),
         details: isExternalScreenRecapture
-          ? 'Screen Recapture detected via optical PWM & subpixel analysis'
-          : ((isExactMatch && isProofAuthentic) ? 'Verified from authentic proof record' : 'Unverified external media (No telemetry sealed)'),
+          ? (externalAnalysisResults?.screenReplayRes?.reasoning || 'Screen capture detected by Groq vision analysis')
+          : (isExternalRealCamera
+            ? 'No screen capture detected (Groq vision verified real scene)'
+            : ((isExactMatch && isProofAuthentic) ? 'Verified from authentic proof record' : 'Unverified external media (No telemetry sealed)')),
       },
       physicsDefense: {
         motionPassed: (isExactMatch && isProofAuthentic),
