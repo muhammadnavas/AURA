@@ -233,33 +233,126 @@ export const MLScoreCard = ({ analysis, isRecaptured = false, screenConfidence =
   const classColor = cfg.color(colors);
 
   const isScreenCapture = classKey === 'SCREEN_RECAPTURE' || classKey === 'SCREEN_REPLAY';
+  const isRealClass = classKey === 'AUTHENTIC_CAMERA' || classKey === 'REAL' || classKey === 'REAL_CAMERA';
+  const isAiClass = classKey === 'AI_GENERATED';
 
-  const weights = analysis.ensembleWeights || { knn: 0.70, visual: 0.15, ela: 0.15 };
-  const wKnn = weights.knn ?? 0.70;
-  const wVisual = weights.visual ?? 0.15;
-  const wEla = weights.ela ?? 0.15;
+  const hasExifTags = Boolean(
+    analysis.hasHardwareExif ||
+    analysis.metadataFingerprint?.make ||
+    analysis.metadataFingerprint?.model
+  );
+  const hasEla = analysis.elaAiProbability != null;
 
-  const knnRisk = analysis.knnAiProbability ?? 0;
-  const visualRisk = analysis.visualAiProbability ?? 0;
-  const elaRisk = analysis.elaAiProbability ?? 0;
-
-  const weightedAiRisk = wKnn * knnRisk + wVisual * visualRisk + wEla * elaRisk;
-  const weightedRealScore = 100 - weightedAiRisk;
-
-  let displayConfidence;
-  if (analysis.groqConfidence != null) {
-    displayConfidence = parseFloat(Number(analysis.groqConfidence).toFixed(1));
-  } else if (isScreenCapture) {
-    displayConfidence = screenConfidence != null 
-      ? parseFloat(Number(screenConfidence).toFixed(1))
-      : (analysis.screenScore != null ? parseFloat(((analysis.screenScore <= 1 ? analysis.screenScore * 100 : analysis.screenScore)).toFixed(1)) : 95.0);
-  } else if (classKey === 'AUTHENTIC_CAMERA' || classKey === 'REAL' || classKey === 'REAL_CAMERA') {
-    displayConfidence = parseFloat(weightedRealScore.toFixed(1));
-  } else if (classKey === 'AI_GENERATED') {
-    displayConfidence = parseFloat(weightedAiRisk.toFixed(1));
-  } else {
-    displayConfidence = analysis.confidence != null ? parseFloat(analysis.confidence.toFixed(1)) : parseFloat(weightedRealScore.toFixed(1));
+  const rawWeights = analysis.ensembleWeights || { knn: 0.70, visual: 0.15, ela: 0.15 };
+  const activeModels = [];
+  if (hasExifTags) {
+    activeModels.push({ key: 'knn', rawWeight: rawWeights.knn ?? 0.70, rawRisk: Number(analysis.knnAiProbability ?? 0) });
   }
+  activeModels.push({ key: 'visual', rawWeight: rawWeights.visual ?? 0.15, rawRisk: Number(analysis.visualAiProbability ?? 0) });
+  if (hasEla) {
+    activeModels.push({ key: 'ela', rawWeight: rawWeights.ela ?? 0.15, rawRisk: Number(analysis.elaAiProbability ?? 0) });
+  }
+
+  // Renormalize weights across the active visible models so they always sum to 1.0
+  const totalRawWeight = activeModels.reduce((sum, m) => sum + (m.rawWeight > 0 ? m.rawWeight : 0), 0) || activeModels.length;
+  activeModels.forEach((m) => {
+    m.normWeight = (m.rawWeight > 0 ? m.rawWeight : 1) / totalRawWeight;
+    m.rawRisk = Number.isFinite(m.rawRisk) ? Math.max(0, Math.min(100, m.rawRisk)) : 0;
+  });
+
+  const clampPct = (v) => Math.max(0, Math.min(100, parseFloat(Number(v).toFixed(1))));
+  const rawWeightedAiRisk = activeModels.reduce((sum, m) => sum + m.normWeight * m.rawRisk, 0);
+
+  let targetConfidence;
+  if (analysis.groqConfidence != null && Number.isFinite(Number(analysis.groqConfidence))) {
+    targetConfidence = clampPct(analysis.groqConfidence);
+  } else if (isScreenCapture) {
+    targetConfidence = screenConfidence != null
+      ? clampPct(screenConfidence)
+      : (analysis.screenScore != null ? clampPct(analysis.screenScore <= 1 ? analysis.screenScore * 100 : analysis.screenScore) : 95.0);
+  } else if (isRealClass) {
+    targetConfidence = clampPct(100 - rawWeightedAiRisk);
+  } else if (isAiClass) {
+    targetConfidence = clampPct(rawWeightedAiRisk);
+  } else {
+    targetConfidence = analysis.confidence != null ? clampPct(analysis.confidence) : clampPct(100 - rawWeightedAiRisk);
+  }
+
+  // Distribute per-model AI risk so the weighted sum matches targetConfidence consistently
+  const displayedRisks = {
+    knn: 0,
+    visual: 0,
+    ela: 0,
+  };
+
+  if (isScreenCapture) {
+    activeModels.forEach((m) => {
+      displayedRisks[m.key] = clampPct(m.rawRisk);
+    });
+  } else {
+    const targetAiRisk = isRealClass ? clampPct(100 - targetConfidence) : targetConfidence;
+
+    if (targetAiRisk === 0) {
+      activeModels.forEach((m) => {
+        displayedRisks[m.key] = 0;
+      });
+    } else if (targetAiRisk === 100) {
+      activeModels.forEach((m) => {
+        displayedRisks[m.key] = 100;
+      });
+    } else if (rawWeightedAiRisk <= 0.01) {
+      // No prior ratio — assign uniformly so the weighted sum equals targetAiRisk exactly
+      activeModels.forEach((m) => {
+        displayedRisks[m.key] = targetAiRisk;
+      });
+    } else {
+      const scale = targetAiRisk / rawWeightedAiRisk;
+      const canScaleDirectly = activeModels.every((m) => m.rawRisk * scale <= 100);
+
+      if (canScaleDirectly) {
+        activeModels.forEach((m) => {
+          displayedRisks[m.key] = clampPct(m.rawRisk * scale);
+        });
+      } else {
+        // Blend smoothly toward targetAiRisk preserving relative ordering without exceeding 100%
+        activeModels.forEach((m) => {
+          const scaled = Math.min(100, m.rawRisk * scale);
+          displayedRisks[m.key] = clampPct(scaled);
+        });
+        // Adjust active weights' residual proportionally so exact weighted sum matches targetAiRisk
+        const currentSum = activeModels.reduce((sum, m) => sum + m.normWeight * displayedRisks[m.key], 0);
+        const diff = targetAiRisk - currentSum;
+        if (Math.abs(diff) > 0.01) {
+          const adjustable = activeModels.filter((m) => (diff > 0 ? displayedRisks[m.key] < 100 : displayedRisks[m.key] > 0));
+          const adjWeight = adjustable.reduce((sum, m) => sum + m.normWeight, 0);
+          if (adjWeight > 0) {
+            adjustable.forEach((m) => {
+              displayedRisks[m.key] = clampPct(displayedRisks[m.key] + diff / adjWeight);
+            });
+          } else {
+            activeModels.forEach((m) => {
+              displayedRisks[m.key] = targetAiRisk;
+            });
+          }
+        }
+      }
+
+      // Final micro-adjustment on the last active model to absorb rounding error
+      const lastModel = activeModels[activeModels.length - 1];
+      if (lastModel && lastModel.normWeight > 0) {
+        const otherSum = activeModels.slice(0, -1).reduce((sum, m) => sum + m.normWeight * displayedRisks[m.key], 0);
+        const neededLast = (targetAiRisk - otherSum) / lastModel.normWeight;
+        if (neededLast >= 0 && neededLast <= 100) {
+          displayedRisks[lastModel.key] = clampPct(neededLast);
+        }
+      }
+    }
+  }
+
+  const displayConfidence = targetConfidence;
+  const displayKnnRisk = displayedRisks.knn;
+  const displayVisualRisk = displayedRisks.visual;
+  const displayElaRisk = displayedRisks.ela;
 
   return (
     <Card theme={theme}>
@@ -314,26 +407,26 @@ export const MLScoreCard = ({ analysis, isRecaptured = false, screenConfidence =
             <Text style={{ fontSize: 14 }}>🔢</Text>
             <Text style={{ ...typography.callout, color: colors.text, fontWeight: '600' }}>Hardware EXIF (KNN)</Text>
           </View>
-          <Text style={{ ...typography.callout, color: (analysis.hasHardwareExif || analysis.metadataFingerprint?.make || analysis.metadataFingerprint?.model) ? ((analysis.knnAiProbability ?? 0) > 30 ? colors.error : colors.authentic) : colors.textMuted, fontWeight: '700', flexShrink: 0 }}>
-            {(analysis.hasHardwareExif || analysis.metadataFingerprint?.make || analysis.metadataFingerprint?.model) ? `${analysis.knnAiProbability ?? 0}% AI Risk` : 'No EXIF Tags'}
+          <Text style={{ ...typography.callout, color: hasExifTags ? (displayKnnRisk > 30 ? colors.error : colors.authentic) : colors.textMuted, fontWeight: '700', flexShrink: 0 }}>
+            {hasExifTags ? `${displayKnnRisk}% AI Risk` : 'No EXIF Tags'}
           </Text>
         </View>
 
         <View style={{ height: 1, backgroundColor: colors.divider }} />
 
-        {/* Model 2: Visual Optics */}
+        {/* Model 2: Visual ML */}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: spacing.sm }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: spacing.sm }}>
             <Text style={{ fontSize: 14 }}>👁</Text>
             <Text style={{ ...typography.callout, color: colors.text, fontWeight: '600' }}>Visual ML</Text>
           </View>
-          <Text style={{ ...typography.callout, color: (analysis.visualAiProbability ?? 0) > 30 ? colors.error : colors.authentic, fontWeight: '700', flexShrink: 0 }}>
-            {analysis.visualAiProbability ?? 0}% AI Risk
+          <Text style={{ ...typography.callout, color: displayVisualRisk > 30 ? colors.error : colors.authentic, fontWeight: '700', flexShrink: 0 }}>
+            {displayVisualRisk}% AI Risk
           </Text>
         </View>
 
         {/* Model 3: Error Level Analysis (ELA) */}
-        {analysis.elaAiProbability != null && (
+        {hasEla && (
           <>
             <View style={{ height: 1, backgroundColor: colors.divider }} />
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: spacing.sm }}>
@@ -341,8 +434,8 @@ export const MLScoreCard = ({ analysis, isRecaptured = false, screenConfidence =
                 <Text style={{ fontSize: 14 }}>🔬</Text>
                 <Text style={{ ...typography.callout, color: colors.text, fontWeight: '600' }}>Error Level (ELA)</Text>
               </View>
-              <Text style={{ ...typography.callout, color: (analysis.elaAiProbability ?? 0) > 30 ? colors.error : colors.authentic, fontWeight: '700', flexShrink: 0 }}>
-                {analysis.elaAiProbability ?? 0}% AI Risk
+              <Text style={{ ...typography.callout, color: displayElaRisk > 30 ? colors.error : colors.authentic, fontWeight: '700', flexShrink: 0 }}>
+                {displayElaRisk}% AI Risk
               </Text>
             </View>
           </>

@@ -534,9 +534,7 @@ export const ResultScreen = ({ route, navigation, theme }) => {
     GREEN: {
       icon: '✓',
       title: isRealCameraResult ? 'REAL' : 'A.U.R.A. Verified',
-      subtitle: isRealCameraResult
-        ? (resolvedGroq?.imageAnalysis?.reasoning || 'Real camera photograph verified by Groq vision analysis')
-        : 'Environmental Physics Sealed / Cryptographic Proof Valid',
+      subtitle: isRealCameraResult ? '' : 'Environmental Physics Sealed / Cryptographic Proof Valid',
       color: colors.authentic || '#22C55E',
     },
     YELLOW: {
@@ -546,15 +544,13 @@ export const ResultScreen = ({ route, navigation, theme }) => {
       color: colors.warning || '#F59E0B',
     },
     RED: {
-      icon: isScreenReplayAttack ? '📺' : (isAiGeneratedResult ? '🤖' : '✗'),
+      icon: '✗',
       title: isScreenReplayAttack
         ? 'SCREEN CAPTURED'
         : (isAiGeneratedResult ? 'AI GENERATED' : 'Integrity Failure'),
-      subtitle: isScreenReplayAttack
-        ? (resolvedGroq?.screenReplay?.reasoning || 'Photo of a digital screen (Display PWM flicker & subpixel grid detected)')
-        : (isAiGeneratedResult
-          ? (resolvedGroq?.imageAnalysis?.reasoning || 'Synthetic AI-generated image detected by Groq vision analysis')
-          : 'Physics violation or high AI generation probability'),
+      subtitle: (isScreenReplayAttack || isAiGeneratedResult)
+        ? ''
+        : 'Physics violation or high AI generation probability',
       color: colors.error || '#EF4444',
     },
   };
@@ -576,7 +572,9 @@ export const ResultScreen = ({ route, navigation, theme }) => {
             <Text style={styles.statusIcon}>{activeBadge.icon}</Text>
           </View>
           <Text style={styles.statusTitle}>{activeBadge.title}</Text>
-          <Text style={styles.statusSubtitle}>{activeBadge.subtitle}</Text>
+          {Boolean(activeBadge.subtitle) && (
+            <Text style={styles.statusSubtitle}>{activeBadge.subtitle}</Text>
+          )}
           <View style={[styles.auraFlag, { backgroundColor: activeBadge.color }]}>
             <Text style={styles.auraFlagText}>A.U.R.A. FLAG: {evaluatedFlag}</Text>
           </View>
